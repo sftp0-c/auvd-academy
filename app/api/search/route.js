@@ -4,6 +4,7 @@ import { getSessionUser } from '@/lib/auth';
 import { searchKb, listDocs, norm, tokenize } from '@/lib/kb';
 import { getGlossary } from '@/lib/store';
 import { canSee } from '@/lib/access';
+import { searchCheat, hasPenalty } from '@/lib/cheatsheet';
 
 export async function GET(request) {
   const db = getDb();
@@ -85,6 +86,22 @@ export async function GET(request) {
     }
   }
 
+  // 5. CheatSheet (УК/КоАП/ПК/ФЗ)
+  try {
+    const cheatHits = searchCheat(q, 8);
+    for (const h of cheatHits) {
+      results.push({
+        kind: 'cheat',
+        title: `${h.doc} ст. ${h.number} — ${h.title}`,
+        subtitle: hasPenalty(h.penalty) ? h.penalty : h.doc,
+        text: (hasPenalty(h.penalty) ? `${h.penalty} · ` : '') + (h.snippet || '').slice(0, 180),
+        url: null,
+        score: Math.min(80, h.score * 0.55),
+        meta: { id: h.id, doc: h.doc, number: h.number },
+      });
+    }
+  } catch {}
+
   results.sort((a, b) => b.score - a.score);
-  return NextResponse.json({ query: q, results: results.slice(0, 25) });
+  return NextResponse.json({ query: q, results: results.slice(0, 30) });
 }

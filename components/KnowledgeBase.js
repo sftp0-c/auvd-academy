@@ -1,11 +1,12 @@
 'use client';
 
 import { apiFetch } from '@/lib/basePath';
+import { copyDeepLink } from '@/lib/deepLinks';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen, Search, ChevronDown, ChevronRight, Copy, Check, Printer, ExternalLink,
-  Bookmark, BookmarkCheck, Scale, Shield, Layers, X,
+  Bookmark, BookmarkCheck, Scale, Shield, Layers, X, Link2,
 } from 'lucide-react';
 
 const CAT_LABELS = { rules: 'Правила проекта', uvd: 'УВД по ЦАО' };
@@ -19,7 +20,7 @@ function highlight(text, q) {
   return parts.map((p, i) => (i % 2 === 1 ? <mark key={i}>{p}</mark> : p));
 }
 
-export default function KnowledgeBase({ bookmarks = [], onBookmark, initialSlug, onConsumeInitial }) {
+export default function KnowledgeBase({ bookmarks = [], onBookmark, initialSlug, initialClause, onConsumeInitial, onUrlChange }) {
   const [docs, setDocs] = useState([]);
   const [categories, setCategories] = useState([]);
   const [doc, setDoc] = useState(null);
@@ -29,6 +30,7 @@ export default function KnowledgeBase({ bookmarks = [], onBookmark, initialSlug,
   const [cat, setCat] = useState('all');
   const [openChapters, setOpenChapters] = useState(new Set());
   const [copied, setCopied] = useState('');
+  const [targetClause, setTargetClause] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const viewerRef = useRef(null);
 
@@ -45,7 +47,7 @@ export default function KnowledgeBase({ bookmarks = [], onBookmark, initialSlug,
       .catch(() => setLoading(false));
   }, []);
 
-  const openDoc = useCallback(async slug => {
+  const openDoc = useCallback(async (slug, clause = '') => {
     if (!slug) return;
     setLoading(true);
     setHits(null);
@@ -56,28 +58,33 @@ export default function KnowledgeBase({ bookmarks = [], onBookmark, initialSlug,
       if (r.ok && j.document) {
         setDoc(j.document);
         setOpenChapters(new Set(j.document.chapters.map(c => c.number || c.title)));
+        setTargetClause(clause || '');
+        onUrlChange?.({ tab: 'kb', doc: slug, clause: clause || '' });
       }
     } finally {
       setLoading(false);
       setSidebarOpen(false);
     }
-  }, []);
+  }, [onUrlChange]);
 
   useEffect(() => {
     if (initialSlug) {
-      openDoc(initialSlug);
+      openDoc(initialSlug, initialClause || '');
       onConsumeInitial?.();
     }
-  }, [initialSlug, openDoc, onConsumeInitial]);
+  }, [initialSlug, initialClause, openDoc, onConsumeInitial]);
 
   useEffect(() => {
     if (!doc) return;
     const hash = decodeURIComponent((window.location.hash || '').replace(/^#/, ''));
-    if (hash && hash !== 'kb') {
-      const el = document.getElementById('kb-' + hash);
-      if (el) setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'center' }), 120);
+    const clause = targetClause || (hash && hash !== 'kb' ? hash : '');
+    if (clause) {
+      setTimeout(() => {
+        const el = document.getElementById('kb-' + clause);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 120);
     }
-  }, [doc]);
+  }, [doc, targetClause]);
 
   // live search in KB
   useEffect(() => {
@@ -198,8 +205,8 @@ export default function KnowledgeBase({ bookmarks = [], onBookmark, initialSlug,
                 </div>
                 <p className="kb-hit-text">{highlight(h.text, q)}</p>
                 <div className="kb-hit-actions">
-                  <button className="mini-link" onClick={() => openDoc(h.slug)}>
-                    Открыть документ <ChevronRight size={13} />
+                  <button className="mini-link" onClick={() => openDoc(h.slug, h.clauseNumber || '')}>
+                    Открыть {h.clauseNumber ? `п. ${h.clauseNumber}` : 'документ'} <ChevronRight size={13} />
                   </button>
                   <button className="mini-link" onClick={() => copyClause(h.text, 'hit' + i)}>
                     {copied === 'hit' + i ? <Check size={13} /> : <Copy size={13} />} Копировать
@@ -224,6 +231,9 @@ export default function KnowledgeBase({ bookmarks = [], onBookmark, initialSlug,
                     Источник на форуме <ExternalLink size={12} />
                   </a>
                 )}
+                <button className="mini-link" onClick={async () => { if (await copyDeepLink({ tab: 'kb', doc: doc.slug })) { setCopied('doclink'); setTimeout(() => setCopied(''), 1500); } }}>
+                  {copied === 'doclink' ? <><Check size={13} /> Скопировано</> : <><Link2 size={13} /> Ссылка</>}
+                </button>
                 {bookmarks.some(b => b.kind === 'doc' && b.ref === doc.slug) ? (
                   <button className="mini-link is-saved" onClick={() => onBookmark?.({ kind: 'doc', ref: doc.slug, title: doc.title })}>
                     <BookmarkCheck size={13} /> В закладках
@@ -257,17 +267,29 @@ export default function KnowledgeBase({ bookmarks = [], onBookmark, initialSlug,
                     <div className="kb-chapter-body">
                       {ch.clauses.map((c, i) => {
                         const cid = `kb-${c.number || (ci + '-' + i)}`;
+                        const isTarget = Boolean(targetClause && c.number && String(c.number) === String(targetClause));
                         return (
-                          <div className="kb-clause" id={cid} key={i}>
+                          <div className={`kb-clause ${isTarget ? 'is-target' : ''}`} id={cid} key={i}>
                             {c.number && <span className="kb-clause-num">{c.number}</span>}
                             <span className="kb-clause-text">{c.text}</span>
-                            <button
-                              className="kb-copy"
-                              title="Копировать пункт"
-                              onClick={() => copyClause(c.number ? `${c.number}. ${c.text}` : c.text, cid)}
-                            >
-                              {copied === cid ? <Check size={13} /> : <Copy size={13} />}
-                            </button>
+                            <span className="kb-clause-btns">
+                              {c.number && (
+                                <button
+                                  className="kb-copy"
+                                  title="Копировать прямую ссылку на пункт"
+                                  onClick={async () => { if (await copyDeepLink({ tab: 'kb', doc: doc.slug, clause: c.number })) { setCopied('l-' + cid); setTimeout(() => setCopied(''), 1500); } }}
+                                >
+                                  {copied === 'l-' + cid ? <Check size={13} /> : <Link2 size={13} />}
+                                </button>
+                              )}
+                              <button
+                                className="kb-copy"
+                                title="Копировать пункт"
+                                onClick={() => copyClause(c.number ? `${c.number}. ${c.text}` : c.text, cid)}
+                              >
+                                {copied === cid ? <Check size={13} /> : <Copy size={13} />}
+                              </button>
+                            </span>
                           </div>
                         );
                       })}

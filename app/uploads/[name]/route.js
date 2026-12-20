@@ -53,6 +53,7 @@ export async function GET(request, { params }) {
           'Content-Range': `bytes ${start}-${end}/${stat.size}`,
           'Accept-Ranges': 'bytes',
           'Cache-Control': 'public, max-age=31536000, immutable',
+          'X-Content-Type-Options': 'nosniff',
         },
       });
     }
@@ -64,6 +65,7 @@ export async function GET(request, { params }) {
       'Content-Length': String(stat.size),
       'Accept-Ranges': 'bytes',
       'Cache-Control': 'public, max-age=31536000, immutable',
+      'X-Content-Type-Options': 'nosniff',
     },
   });
 }

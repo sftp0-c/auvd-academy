@@ -1,11 +1,12 @@
 'use client';
 
 import { apiFetch } from '@/lib/basePath';
+import { copyDeepLink } from '@/lib/deepLinks';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CalendarDays, Plus, X, Check, Trash2, Pencil, MapPin, Clock3, Users,
-  ChevronDown, ChevronUp, Send, UserRound, Bell,
+  ChevronDown, ChevronUp, Send, UserRound, Bell, Link2,
 } from 'lucide-react';
 
 const TYPE_LABELS = {
@@ -35,7 +36,7 @@ function dayParts(ts) {
   return { day: String(d.getDate()).padStart(2, '0'), month: MONTHS[d.getMonth()] || '' };
 }
 
-export default function EventsTab({ member, staff }) {
+export default function EventsTab({ member, staff, initialEventId = null, onConsumeInitial }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -92,6 +93,24 @@ export default function EventsTab({ member, staff }) {
     if (!confirm('Удалить событие?')) return;
     try { await post('event:delete', { id }); await load(); } catch (e) { setError(e.message); }
   };
+
+  const [targetEventId, setTargetEventId] = useState('');
+  const [copiedId, setCopiedId] = useState('');
+  useEffect(() => {
+    if (initialEventId) {
+      setTargetEventId(initialEventId);
+      setFilter('all');
+      onConsumeInitial?.();
+    }
+  }, [initialEventId, onConsumeInitial]);
+
+  useEffect(() => {
+    if (!targetEventId || loading) return;
+    setTimeout(() => {
+      const el = document.getElementById('ev-' + targetEventId);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 120);
+  }, [targetEventId, loading, filter]);
 
   const [info, setInfo] = useState('');
   const remind = async id => {
@@ -169,7 +188,7 @@ export default function EventsTab({ member, staff }) {
             const isPast = (ev.startsAt || 0) + (ev.durationMin || 0) * 60000 < now;
             const full = ev.limit > 0 && ev.going >= ev.limit;
             return (
-              <article className={`ev-card ${isPast ? 'is-past' : ''}`} key={ev.id}>
+              <article id={`ev-${ev.id}`} className={`ev-card ${isPast ? 'is-past' : ''} ${targetEventId === ev.id ? 'is-target' : ''}`} key={ev.id}>
                 <div className="ev-date">
                   <strong>{dt.day}</strong>
                   <span>{dt.month}</span>
@@ -179,6 +198,15 @@ export default function EventsTab({ member, staff }) {
                     <span className={`ev-type ev-type--${ev.type}`}>{TYPE_LABELS[ev.type] || ev.type}</span>
                     {!ev.published && <span className="ev-hidden">Черновик</span>}
                     <h3>{ev.title}</h3>
+                    <button
+                      type="button"
+                      className="btn-mini"
+                      style={{ marginLeft: 'auto' }}
+                      title="Копировать ссылку на событие"
+                      onClick={async () => { if (await copyDeepLink({ tab: 'events', id: ev.id })) { setCopiedId(ev.id); setTimeout(() => setCopiedId(''), 1500); } }}
+                    >
+                      {copiedId === ev.id ? <Check size={12} /> : <Link2 size={12} />}
+                    </button>
                   </div>
                   <div className="ev-meta">
                     <span><Clock3 size={13} /> {fmtTime(ev.startsAt)}{ev.durationMin ? ` · ${ev.durationMin} мин` : ''}</span>

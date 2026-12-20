@@ -1,12 +1,13 @@
 'use client';
 
 import { apiFetch } from '@/lib/basePath';
+import { copyDeepLink } from '@/lib/deepLinks';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookMarked, Star, Plus, Minus, X, Search, ChevronLeft, ChevronRight,
   Copy, Check, ExternalLink, BookOpen, StickyNote, Trash2, Pencil,
-  Layers, Calculator, RotateCcw,
+  Layers, Calculator, RotateCcw, Link2,
 } from 'lucide-react';
 
 const PICKS_KEY = 'auvd_cheat_picks_v1';
@@ -125,7 +126,7 @@ function highlight(text, q) {
   return String(text).split(re).map((p, i) => (i % 2 === 1 ? <mark key={i}>{p}</mark> : p));
 }
 
-export default function CheatSheet() {
+export default function CheatSheet({ initialEntryId = null, initialDoc = null, onConsumeInitial, onUrlChange }) {
   const [meta, setMeta] = useState(null);
   const [docs, setDocs] = useState([]);
   const [quick, setQuick] = useState({});
@@ -149,6 +150,7 @@ export default function CheatSheet() {
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const rootRef = useRef(null);
 
   // initial load
@@ -235,6 +237,7 @@ export default function CheatSheet() {
 
   const goQuick = tab => {
     setView({ type: 'quick', tab });
+    onUrlChange?.({ tab: 'cheat' });
     setHist([]);
     setQ(''); setHits(null);
     setSidebarOpen(false);
@@ -243,6 +246,7 @@ export default function CheatSheet() {
 
   const openDoc = key => {
     setView({ type: 'doc', key });
+    onUrlChange?.({ tab: 'cheat', doc: key });
     setHist([]);
     setQ(''); setHits(null);
     setShowGeneral(false);
@@ -259,9 +263,11 @@ export default function CheatSheet() {
       if (r.ok && j.entry) {
         setHist(h => [...h, { view, q }]);
         setView({ type: 'article', entry: j.entry });
+        onUrlChange?.({ tab: 'cheat', id: j.entry.id });
         setQ(''); setHits(null);
         setSidebarOpen(false);
         setCopied(false);
+        setCopiedLink(false);
         scrollTop();
       }
     } catch {} finally {
@@ -280,6 +286,24 @@ export default function CheatSheet() {
     setQ(prev.q || '');
     setHits(null);
     scrollTop();
+  };
+
+  useEffect(() => {
+    if (initialEntryId) {
+      openEntry(initialEntryId);
+      onConsumeInitial?.();
+    } else if (initialDoc) {
+      openDoc(initialDoc);
+      onConsumeInitial?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialEntryId, initialDoc]);
+
+  const copyArticleLink = async entry => {
+    if (await copyDeepLink({ tab: 'cheat', id: entry.id })) {
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 1600);
+    }
   };
 
   const copyArticle = async entry => {
@@ -540,6 +564,9 @@ export default function CheatSheet() {
                 )}
                 <button className="btn btn-ghost" onClick={() => copyArticle(view.entry)}>
                   {copied ? <><Check size={15} /> Скопировано</> : <><Copy size={15} /> Копировать</>}
+                </button>
+                <button className="btn btn-ghost" onClick={() => copyArticleLink(view.entry)}>
+                  {copiedLink ? <><Check size={15} /> Ссылка скопирована</> : <><Link2 size={15} /> Ссылка</>}
                 </button>
                 {view.entry.url && (
                   <a className="btn btn-ghost" href={view.entry.url} target="_blank" rel="noreferrer">

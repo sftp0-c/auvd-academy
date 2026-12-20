@@ -1,8 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { BookOpen, X } from 'lucide-react';
-import { apiFetch } from '@/lib/basePath';
+import { BookOpen, Download, X } from 'lucide-react';
+import { apiFetch, withBase } from '@/lib/basePath';
 
 export default function AnalyticsAdmin({ adminAction, onAddToGlossary }) {
   const [stats, setStats] = useState(null);
@@ -32,6 +32,21 @@ export default function AnalyticsAdmin({ adminAction, onAddToGlossary }) {
         ].map(([label, val]) => (
           <div className="stat" key={label}><small>{label.toUpperCase()}</small><strong>{val ?? 0}</strong></div>
         ))}
+      </div>
+
+      <div className="panel" style={{ marginBottom: 14 }}>
+        <div className="panel-title" style={{ marginBottom: 0 }}>
+          <div>
+            <h2 style={{ marginBottom: 2 }}>Экспорт отчётности (CSV / Excel)</h2>
+            <small className="muted">Кодировка UTF-8 (BOM), разделитель «;» — открывается сразу в Excel с кириллицей.</small>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            <a className="btn-mini" href={withBase('/api/export?what=members')}><Download size={13} /> Состав</a>
+            <a className="btn-mini" href={withBase('/api/export?what=results')}><Download size={13} /> Результаты тестов</a>
+            <a className="btn-mini" href={withBase('/api/export?what=ranks')}><Download size={13} /> Журнал баллов</a>
+            <a className="btn-mini" href={withBase('/api/export?what=applications')}><Download size={13} /> Заявки / тикеты</a>
+          </div>
+        </div>
       </div>
 
       <div className="two-col">

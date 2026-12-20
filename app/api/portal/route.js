@@ -4,6 +4,7 @@ import { getSessionUser, publicMember, uid } from '@/lib/auth';
 import { canSee, isStaff, isAdmin } from '@/lib/access';
 import { can } from '@/lib/permissions';
 import { audit, notify } from '@/lib/audit';
+import { appendSystemMessage, memberDisplayName, nextTicketNumber, ticketSummary, totalUnreadTickets } from '@/lib/tickets';
 
 export async function GET(request) {
   const db = getDb();
@@ -26,7 +27,14 @@ export async function GET(request) {
     configured: { gemini: false, forms: true, database: true },
     settings: publicSettings(db),
     announcement: (db.settings && db.settings.announcement) || '',
-    applications: (db.applications || []).filter(a => (isStaff(role) ? true : a.memberId === user?.id)),
+    applications: (() => {
+      const uMap = new Map((db.users || []).map(u => [u.id, u]));
+      return (db.applications || [])
+        .filter(a => (isStaff(role) ? true : a.memberId === user?.id))
+        .map(a => ticketSummary(a, user, isStaff(role), uMap));
+    })(),
+    ticketsUnread: totalUnreadTickets(db, user, isStaff(role)),
+    lectureRequestsPending: isStaff(role) ? (db.lectureRequests || []).filter(r => r.status === 'pending').length : 0,
     results: (db.results || []).filter(r => (isStaff(role) ? true : r.memberId === user?.id)),
     bookmarks: (db.bookmarks || []).filter(b => b.userId === user?.id),
     views: (db.views || []).filter(v => v.userId === user?.id),
@@ -109,8 +117,11 @@ export async function POST(request) {
     const note = String(body.note || '').trim().slice(0, 500);
     const medium = String(body.medium || '').trim().slice(0, 40);
     if (!course) return NextResponse.json({ error: 'Выберите курс' }, { status: 400 });
+    const nowTs = Date.now();
+    const tNum = nextTicketNumber(db.applications);
     db.applications.push({
       id: uid(),
+      ticketNumber: tNum,
       memberId: user.id,
       memberName: user.name,
       memberNick: user.characterName || '',
@@ -122,7 +133,16 @@ export async function POST(request) {
       scheduledAt: 0,
       answeredBy: '',
       answeredAt: 0,
-      createdAt: Date.now(),
+      assignedTo: '',
+      assignedName: '',
+      messages: note ? [{
+        id: uid(), authorId: user.id, authorName: memberDisplayName(user),
+        authorRole: user.role, text: note, kind: 'message', internal: false, createdAt: nowTs,
+      }] : [],
+      readBy: { [user.id]: nowTs },
+      createdAt: nowTs,
+      updatedAt: nowTs,
+      lastMessageAt: nowTs,
     });
     audit(db, user, 'application:create', course);
     saveDb(db);
@@ -147,6 +167,7 @@ export async function POST(request) {
     const whenText = app.scheduledAt ? ` Время: ${new Date(app.scheduledAt).toLocaleString('ru-RU')}.` : '';
     notify(db, app.memberId, 'Ответ по заявке на курс',
       `Курс «${app.course}»: ${statusText}.${whenText}${app.answer ? ' Комментарий: ' + app.answer : ''}`);
+    appendSystemMessage(app, memberDisplayName(user), `${memberDisplayName(user)} изменил(а) статус: ${statusText}`);
     audit(db, user, 'application:status', `${app.course} → ${body.status}`);
     saveDb(db);
     return NextResponse.json({ ok: true, message: 'Ответ по заявке сохранён' });
@@ -169,6 +190,11 @@ export async function POST(request) {
       : '';
     notify(db, app.memberId, 'Ответ инструктора по заявке',
       `Курс «${app.course}».${whenText}${app.answer ? ' ' + app.answer : ''}`);
+    if (app.answer) {
+      app.messages = app.messages || [];
+      app.messages.push({ id: uid(), authorId: user.id, authorName: memberDisplayName(user), authorRole: user.role, text: app.answer, kind: 'message', internal: false, createdAt: Date.now() });
+      app.lastMessageAt = Date.now();
+    }
     audit(db, user, 'application:answer', app.course);
     saveDb(db);
     return NextResponse.json({ ok: true, message: 'Ответ отправлен' });

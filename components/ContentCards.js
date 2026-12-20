@@ -1,25 +1,46 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Bookmark, BookmarkCheck, ChevronRight, ClipboardCheck,
-  Dumbbell, ExternalLink, LockKeyhole,
+  Dumbbell, ExternalLink, LockKeyhole, Link2, Check,
 } from 'lucide-react';
 import VideoPlayer, { parseVideoUrl } from './VideoPlayer';
 import { withBase } from '@/lib/basePath';
+import { copyDeepLink } from '@/lib/deepLinks';
 import { EXAM_IDS, ROLE_LABELS, TYPE_LABELS } from './ui';
 
-export function Card({ item, onExam, index = 0, bookmarks = [], onBookmark, onView }) {
+export function Card({ item, onExam, index = 0, bookmarks = [], onBookmark, onView, isTarget = false, tabName = '' }) {
   const video = parseVideoUrl(item.url);
   const saved = bookmarks.some(b => b.kind === 'content' && b.ref === item.id);
-  const [opened, setOpened] = useState(false);
+  const [opened, setOpened] = useState(isTarget);
+  const [viewed, setViewed] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  useEffect(() => {
+    if (isTarget) {
+      setOpened(true);
+      setTimeout(() => {
+        const el = document.getElementById('card-' + item.id);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 120);
+    }
+  }, [isTarget, item.id]);
   const isExam = item.type === 'exam' && (EXAM_IDS.includes(item.id) || String(item.id || '').startsWith('exam-'));
 
   return (
-    <article className="card" style={{ animationDelay: `${Math.min(index * 35, 350)}ms` }}>
+    <article id={`card-${item.id}`} className={`card ${isTarget ? 'is-target' : ''}`} style={{ animationDelay: `${Math.min(index * 35, 350)}ms` }}>
       <div className="card-top">
         <span className={`eyebrow ${item.type}`}>{TYPE_LABELS[item.type] || item.type}</span>
         <span className="card-top-right">
+          {tabName && (
+            <button
+              className="card-bookmark"
+              title="Копировать прямую ссылку"
+              onClick={async () => { if (await copyDeepLink({ tab: tabName, id: item.id })) { setCopiedLink(true); setTimeout(() => setCopiedLink(false), 1500); } }}
+            >
+              {copiedLink ? <Check size={14} /> : <Link2 size={14} />}
+            </button>
+          )}
           {onBookmark && (
             <button
               className={`card-bookmark ${saved ? 'is-saved' : ''}`}
@@ -36,8 +57,10 @@ export function Card({ item, onExam, index = 0, bookmarks = [], onBookmark, onVi
       <p>{item.description}</p>
 
       {(item.body || video) && (
-        <details onToggle={e => {
-          if (e.currentTarget.open && !opened) { setOpened(true); onView?.(item.id); }
+        <details open={opened} onToggle={e => {
+          const isOpen = e.currentTarget.open;
+          setOpened(isOpen);
+          if (isOpen && !viewed) { setViewed(true); onView?.(item.id); }
         }}>
           <summary>
             {video ? 'Смотреть лекцию и читать' : 'Читать материал'} <ChevronRight size={14} />
@@ -69,12 +92,12 @@ export function Card({ item, onExam, index = 0, bookmarks = [], onBookmark, onVi
   );
 }
 
-export default function Cards({ items, empty, onExam, bookmarks = [], onBookmark, onView }) {
+export default function Cards({ items, empty, onExam, bookmarks = [], onBookmark, onView, highlightId = '', tabName = '' }) {
   if (!items.length) return <div className="panel empty">{empty}</div>;
   return (
     <div className="cards">
       {items.map((c, i) => (
-        <Card key={c.id} item={c} onExam={onExam} index={i} bookmarks={bookmarks} onBookmark={onBookmark} onView={onView} />
+        <Card key={c.id} item={c} onExam={onExam} index={i} bookmarks={bookmarks} onBookmark={onBookmark} onView={onView} isTarget={Boolean(highlightId && c.id === highlightId)} tabName={tabName} />
       ))}
     </div>
   );

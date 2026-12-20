@@ -220,13 +220,48 @@ export default function ExamModal({ examId, mode = 'exam', onClose, onDone, onPr
             )}
 
             <div className="exam-progress">
-              <span>Ответы: {answered} из {totalQ}</span>
-              <div><i style={{ width: `${totalQ ? (answered / totalQ) * 100 : 0}%` }} /></div>
+              <div className="exam-progress-top">
+                <span>Ответы: {answered} из {totalQ}</span>
+                {answered < totalQ && (
+                  <button
+                    type="button"
+                    className="mini-link"
+                    onClick={() => {
+                      const first = exam.questions.findIndex(q => !(q.id in answers));
+                      if (first >= 0) {
+                        const el = document.getElementById('exam-q-' + first);
+                        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      }
+                    }}
+                  >
+                    К первому без ответа
+                  </button>
+                )}
+              </div>
+              <div className="exam-progress-bar"><i style={{ width: `${totalQ ? (answered / totalQ) * 100 : 0}%` }} /></div>
+              {totalQ > 1 && (
+                <div className="exam-nav" aria-label="Навигатор по вопросам">
+                  {exam.questions.map((q, idx) => (
+                    <button
+                      key={q.id}
+                      type="button"
+                      className={`exam-nav-btn ${q.id in answers ? 'is-answered' : ''}`}
+                      onClick={() => {
+                        const el = document.getElementById('exam-q-' + idx);
+                        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      }}
+                      title={`Вопрос ${idx + 1}${q.id in answers ? ' (отвечен)' : ''}`}
+                    >
+                      {idx + 1}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="exam-questions">
               {exam.questions.map((q, idx) => (
-                <fieldset className="exam-question" key={q.id}>
+                <fieldset id={`exam-q-${idx}`} className="exam-question" key={q.id}>
                   <legend>
                     <span>{String(idx + 1).padStart(2, '0')}</span>
                     {q.text}

@@ -3,16 +3,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Award, CalendarDays, ClipboardCheck, Clock3, FileSpreadsheet,
-  GraduationCap, Plus, Radio, RotateCcw, Search, ShieldCheck, UserRound,
+  Archive, ArchiveRestore, Copy, GraduationCap, KeyRound, Lock, Plus, Radio, RotateCcw, Search, ShieldCheck, Trash2, UserRound, Link2, Check,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/basePath';
+import { copyDeepLink } from '@/lib/deepLinks';
 import {
   ROLE_LABELS, STATUS_LABELS, SectionHead, fmtDate, fmtDateTime, fmtDuration, initials,
 } from './ui';
 
 const RSVP_LABELS = { going: 'Буду', maybe: 'Возможно', no: 'Не смогу' };
 
-export default function DossierTab({ staff, initialMemberId = null, onConsumeInitial }) {
+export default function DossierTab({ staff, currentUser = null, initialMemberId = null, onConsumeInitial, onSelectMember, onOpenTicket }) {
   const [members, setMembers] = useState([]);
   const [can, setCan] = useState({});
   const [loadingList, setLoadingList] = useState(true);
@@ -30,6 +31,10 @@ export default function DossierTab({ staff, initialMemberId = null, onConsumeIni
   const [promoteRank, setPromoteRank] = useState('');
   const [promoteNote, setPromoteNote] = useState('');
   const [roleVal, setRoleVal] = useState('cadet');
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [tempPw, setTempPw] = useState('');
+  const [copiedPw, setCopiedPw] = useState(false);
+  const [noteText, setNoteText] = useState('');
 
   const flash = (text, isErr = false) => {
     setMsg(text);
@@ -82,13 +87,23 @@ export default function DossierTab({ staff, initialMemberId = null, onConsumeIni
   }, [initialMemberId, onConsumeInitial]);
 
   useEffect(() => {
+    setTempPw('');
+    setNoteText('');
     if (selectedId) loadDetail(selectedId);
   }, [selectedId, loadDetail]);
+
+  const archivedCount = useMemo(() => members.filter(m => m.archived).length, [members]);
+  const activeCount = members.length - archivedCount;
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return members.filter(m => {
-      if (roleFilter !== 'all' && m.role !== roleFilter) return false;
+      if (roleFilter === 'archived') {
+        if (!m.archived) return false;
+      } else {
+        if (m.archived) return false;
+        if (roleFilter !== 'all' && m.role !== roleFilter) return false;
+      }
       if (!q) return true;
       return `${m.characterName} ${m.name} ${m.login} ${m.staticId} ${m.rank}`.toLowerCase().includes(q);
     });
@@ -113,11 +128,11 @@ export default function DossierTab({ staff, initialMemberId = null, onConsumeIni
       flash(j.message || 'Выполнено');
       await Promise.all([loadDetail(selectedId), loadList()]);
       setBusy(false);
-      return true;
+      return j;
     } catch {
       flash('Ошибка сети', true);
       setBusy(false);
-      return false;
+      return null;
     }
   };
 
@@ -147,11 +162,12 @@ export default function DossierTab({ staff, initialMemberId = null, onConsumeIni
               <input placeholder="Ник, имя, статик, звание..." value={query} onChange={e => setQuery(e.target.value)} />
             </label>
             <select value={roleFilter} onChange={e => setRoleFilter(e.target.value)} aria-label="Фильтр по роли">
-              <option value="all">Все ({members.length})</option>
+              <option value="all">Активные ({activeCount})</option>
               <option value="cadet">Курсанты</option>
               <option value="instructor">Инструкторы</option>
               <option value="leadership">Руководство</option>
               <option value="admin">Админы</option>
+              {archivedCount > 0 && <option value="archived">Архив ({archivedCount})</option>}
             </select>
           </div>
 
@@ -164,7 +180,7 @@ export default function DossierTab({ staff, initialMemberId = null, onConsumeIni
                   key={m.id}
                   type="button"
                   className={`dossier-row ${selectedId === m.id ? 'is-active' : ''}`}
-                  onClick={() => { setSelectedId(m.id); flash(''); }}
+                  onClick={() => { setSelectedId(m.id); onSelectMember?.(m.id); flash(''); }}
                 >
                   <span className="avatar">
                     {m.avatarData ? <img src={m.avatarData} alt="" /> : initials(m.characterName || m.name)}
@@ -210,7 +226,7 @@ export default function DossierTab({ staff, initialMemberId = null, onConsumeIni
                       : initials(detail.member.characterName || detail.member.name)}
                   </div>
                   <div className="profile-hero-info">
-                    <h2>{detail.member.characterName || detail.member.name}</h2>
+                    <h2>{detail.member.characterName || detail.member.name} {detail.member.archived && <span className="pill rejected" style={{ fontSize: 11, verticalAlign: 'middle' }}>Архив</span>}</h2>
                     <p>
                       {detail.member.rank || ROLE_LABELS[detail.member.role]}
                       {detail.member.department ? ` · ${detail.member.department}` : ''}
@@ -221,6 +237,14 @@ export default function DossierTab({ staff, initialMemberId = null, onConsumeIni
                       <Clock3 size={12} /> Активность: {fmtDateTime(detail.member.lastActiveAt)} · В академии с {fmtDate(detail.member.createdAt)}
                     </small>
                   </div>
+                  <button
+                    type="button"
+                    className="btn-mini"
+                    style={{ marginLeft: 'auto', alignSelf: 'flex-start' }}
+                    onClick={async () => { if (await copyDeepLink({ tab: 'dossier', id: detail.member.id })) { setCopiedLink(true); setTimeout(() => setCopiedLink(false), 1500); } }}
+                  >
+                    {copiedLink ? <><Check size={12} /> Скопировано</> : <><Link2 size={12} /> Ссылка</>}
+                  </button>
                 </div>
 
                 {detail.rankProgress?.next && (
@@ -286,10 +310,101 @@ export default function DossierTab({ staff, initialMemberId = null, onConsumeIni
                         >
                           <ShieldCheck size={13} /> Сменить роль
                         </button>
+                        <button
+                          className="btn-mini"
+                          disabled={busy}
+                          onClick={async () => {
+                            if (!confirm(`Сбросить пароль для «${detail.member.characterName || detail.member.name}»?`)) return;
+                            const res = await act('member:reset-password');
+                            if (res?.tempPassword) { setTempPw(res.tempPassword); setCopiedPw(false); }
+                          }}
+                        >
+                          <KeyRound size={13} /> Сбросить пароль
+                        </button>
+                        {currentUser?.id !== detail.member.id && (
+                          <button
+                            className={`btn-mini ${detail.member.archived ? '' : 'danger'}`}
+                            disabled={busy}
+                            onClick={() => {
+                              const next = !detail.member.archived;
+                              if (confirm(next ? 'Перенести сотрудника в архив? Вход в аккаунт будет заблокирован, история сохранится.' : 'Восстановить сотрудника из архива?')) {
+                                act('member:archive', { archived: next });
+                              }
+                            }}
+                          >
+                            {detail.member.archived ? <><ArchiveRestore size={13} /> Восстановить</> : <><Archive size={13} /> В архив</>}
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
                 )}
+
+                {tempPw && (
+                  <div className="atlas-template-box" style={{ marginTop: 12 }}>
+                    <div className="atlas-template-head">
+                      <span><KeyRound size={12} /> Временный пароль (передайте сотруднику и закройте)</span>
+                      <button
+                        type="button"
+                        className="btn-mini"
+                        onClick={async () => {
+                          try { await navigator.clipboard.writeText(tempPw); setCopiedPw(true); setTimeout(() => setCopiedPw(false), 1600); } catch {}
+                        }}
+                      >
+                        {copiedPw ? <><Check size={12} /> Скопировано</> : <><Copy size={12} /> Копировать</>}
+                      </button>
+                    </div>
+                    <div className="atlas-template-text" style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: 15 }}>
+                      {tempPw}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="panel" style={{ marginTop: 14 }}>
+                <h2><Lock size={15} /> Внутренние заметки штаба <span className="count">{(detail.notes || []).length}</span></h2>
+                <p className="muted" style={{ marginTop: 0, fontSize: 12 }}>Видны только инструкторам и руководству. Удобно для характеристик и пометок по обучению.</p>
+                <form
+                  className="dossier-note-form"
+                  onSubmit={async e => {
+                    e.preventDefault();
+                    if (!noteText.trim() || busy) return;
+                    const res = await act('note:add', { text: noteText });
+                    if (res?.ok) setNoteText('');
+                  }}
+                >
+                  <input
+                    value={noteText}
+                    onChange={e => setNoteText(e.target.value)}
+                    placeholder="Добавить заметку о сотруднике..."
+                    maxLength={1000}
+                  />
+                  <button type="submit" className="btn-mini" disabled={busy || !noteText.trim()}>
+                    <Plus size={13} /> Добавить
+                  </button>
+                </form>
+                {(detail.notes || []).length ? detail.notes.map(n => {
+                  const canDel = currentUser && (currentUser.role === 'admin' || currentUser.role === 'leadership' || n.authorId === currentUser.id);
+                  return (
+                    <div className="list-row" key={n.id}>
+                      <span className="grow">
+                        <span style={{ display: 'block', fontSize: 13 }}>{n.text}</span>
+                        <small>{n.authorName} · {fmtDateTime(n.createdAt)}</small>
+                      </span>
+                      {canDel && (
+                        <button
+                          type="button"
+                          className="btn-mini danger"
+                          disabled={busy}
+                          onClick={() => act('note:delete', { noteId: n.id })}
+                          title="Удалить заметку"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                }) : <div className="empty">Заметок пока нет.</div>}
               </div>
 
               <div className="panel" style={{ marginTop: 14 }}>
@@ -354,10 +469,13 @@ export default function DossierTab({ staff, initialMemberId = null, onConsumeIni
                   {detail.applications.length ? detail.applications.slice(0, 15).map(a => (
                     <div className="list-row" key={a.id}>
                       <span className="grow">
-                        <b>{a.course}</b>
+                        <b>{a.ticketNumber ? `#${a.ticketNumber} · ` : ''}{a.course}</b>
                         <small>{fmtDate(a.createdAt)}{a.answer ? ` · ${a.answer}` : ''}</small>
                       </span>
                       <span className={`pill ${a.status}`}>{STATUS_LABELS[a.status] || a.status}</span>
+                      {onOpenTicket && (
+                        <button type="button" className="btn-mini" onClick={() => onOpenTicket(a.id)}>Тикет</button>
+                      )}
                     </div>
                   )) : <div className="empty">Заявок нет.</div>}
                 </div>

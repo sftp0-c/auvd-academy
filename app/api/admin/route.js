@@ -418,7 +418,11 @@ export async function GET(request) {
 
   if (what === 'backup') {
     if (!can(user.role, 'backup:manage', db) && user.role !== 'admin') return err('Недостаточно прав', 403);
-    return NextResponse.json({ backup: db });
+    const clean = { ...db };
+    delete clean.sessions;
+    delete clean.attemptSessions;
+    delete clean.trainSessions;
+    return NextResponse.json({ backup: clean });
   }
 
   if (what === 'analytics') {

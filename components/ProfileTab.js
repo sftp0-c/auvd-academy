@@ -1,12 +1,44 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, BookOpen, Bookmark, ChevronRight, ClipboardCheck, Trophy } from 'lucide-react';
+import { ArrowRight, BookOpen, Bookmark, ChevronRight, ClipboardCheck, KeyRound, Trophy } from 'lucide-react';
+import { apiFetch } from '@/lib/basePath';
 import { ROLE_LABELS, SectionHead, fmtDate, fmtDuration, initials } from './ui';
 
 export default function ProfileTab({ data, go }) {
   const member = data.member;
+  const [curPw, setCurPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [repPw, setRepPw] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwMsg, setPwMsg] = useState('');
+  const [pwErr, setPwErr] = useState(false);
+
+  const changePassword = async e => {
+    e.preventDefault();
+    setPwMsg('');
+    setPwErr(false);
+    if (newPw.length < 6) { setPwMsg('Новый пароль должен быть не короче 6 символов'); setPwErr(true); return; }
+    if (newPw !== repPw) { setPwMsg('Новые пароли не совпадают'); setPwErr(true); return; }
+    setPwBusy(true);
+    try {
+      const res = await apiFetch('/api/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'password:change', currentPassword: curPw, newPassword: newPw }),
+      });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error || 'Не удалось сменить пароль');
+      setCurPw(''); setNewPw(''); setRepPw('');
+      setPwMsg(j.message || 'Пароль обновлён');
+    } catch (err) {
+      setPwMsg(err instanceof Error ? err.message : 'Ошибка');
+      setPwErr(true);
+    } finally {
+      setPwBusy(false);
+    }
+  };
   const results = (data.results || []).filter(r => !member || r.memberId === member.id);
   const views = data.views || [];
   const bookmarks = data.bookmarks || [];
@@ -146,6 +178,31 @@ export default function ProfileTab({ data, go }) {
                 )}
               </div>
             )) : <div className="empty">Закладок пока нет. Добавляйте документы из базы знаний и материалы.</div>}
+          </div>
+
+          <div className="panel" style={{ marginTop: 18, maxWidth: 560 }}>
+            <h2 style={{ display: 'flex', alignItems: 'center', gap: 7 }}><KeyRound size={16} /> Безопасность: смена пароля</h2>
+            <p className="muted" style={{ marginTop: 0, fontSize: 12.5 }}>После смены пароля все остальные активные сессии будут завершены.</p>
+            <form onSubmit={changePassword}>
+              <label className="field">
+                Текущий пароль
+                <input type="password" required autoComplete="current-password" value={curPw} onChange={e => setCurPw(e.target.value)} />
+              </label>
+              <div className="form-grid">
+                <label className="field">
+                  Новый пароль
+                  <input type="password" required minLength={6} maxLength={128} autoComplete="new-password" value={newPw} onChange={e => setNewPw(e.target.value)} />
+                </label>
+                <label className="field">
+                  Повторите новый
+                  <input type="password" required minLength={6} maxLength={128} autoComplete="new-password" value={repPw} onChange={e => setRepPw(e.target.value)} />
+                </label>
+              </div>
+              {pwMsg && <div className={`notice ${pwErr ? 'is-error' : ''}`} role="status">{pwMsg}</div>}
+              <button type="submit" className="btn btn-primary" disabled={pwBusy}>
+                <KeyRound size={14} /> {pwBusy ? 'Сохранение...' : 'Обновить пароль'}
+              </button>
+            </form>
           </div>
         </>
       )}

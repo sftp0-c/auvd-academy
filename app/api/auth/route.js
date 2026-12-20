@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getDb, saveDb } from '@/lib/store';
 import {
   COOKIE_NAME, hashPassword, verifyPassword, createSession, destroySession,
-  uid, publicMember, cookieOptions, isHttpsRequest,
+  uid, publicMember, cookieOptions, isHttpsRequest, getSessionUser,
 } from '@/lib/auth';
 import { getClientIp, checkRateLimit, resetRateLimit } from '@/lib/rateLimit';
 import { serverBasePath } from '@/lib/basePath';
@@ -123,12 +123,41 @@ export async function POST(request) {
     if (!user || !verifyPassword(password, user.passwordHash)) {
       return NextResponse.json({ error: 'Неверный ник или пароль' }, { status: 401 });
     }
+    if (user.archived) {
+      return NextResponse.json({ error: 'Аккаунт находится в архиве. Обратитесь к руководству.' }, { status: 403 });
+    }
 
     resetRateLimit(`login:${ip}:${login}`);
     user.lastActiveAt = Date.now();
     saveDb(db);
     const token = createSession(db, user.id);
     const res = NextResponse.json({ ok: true, message: 'Выполнен вход', member: publicMember(user) });
+    res.cookies.set(COOKIE_NAME, token, cookieOptions(request));
+    return res;
+  }
+
+  if (action === 'password:change') {
+    const user = getSessionUser(db, request, { touch: false });
+    if (!user) return NextResponse.json({ error: 'Войдите в личный кабинет' }, { status: 401 });
+    const rl = checkRateLimit(`pw:${user.id}`, { windowMs: 15 * 60_000, max: 10 });
+    if (!rl.ok) {
+      return NextResponse.json({ error: `Слишком много попыток. Повторите через ${rl.retryAfterSec} сек.` }, { status: 429 });
+    }
+    const current = String(body.currentPassword || '');
+    const nextPw = String(body.newPassword || '');
+    if (!verifyPassword(current, user.passwordHash)) {
+      return NextResponse.json({ error: 'Текущий пароль указан неверно' }, { status: 400 });
+    }
+    if (nextPw.length < 6 || nextPw.length > 128) {
+      return NextResponse.json({ error: 'Новый пароль должен содержать от 6 до 128 символов' }, { status: 400 });
+    }
+    if (nextPw === current) {
+      return NextResponse.json({ error: 'Новый пароль должен отличаться от текущего' }, { status: 400 });
+    }
+    user.passwordHash = hashPassword(nextPw);
+    db.sessions = (db.sessions || []).filter(s => s.userId !== user.id);
+    const token = createSession(db, user.id);
+    const res = NextResponse.json({ ok: true, message: 'Пароль обновлён. Остальные сессии завершены.' });
     res.cookies.set(COOKIE_NAME, token, cookieOptions(request));
     return res;
   }

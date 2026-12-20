@@ -3,13 +3,14 @@
 import { apiFetch } from '@/lib/basePath';
 
 import { useEffect, useRef, useState } from 'react';
-import { Search, X, BookOpen, Scale, FileText, BrainCircuit, ClipboardCheck, ChevronRight, CornerDownLeft } from 'lucide-react';
+import { Search, X, BookOpen, BookMarked, Scale, FileText, BrainCircuit, ClipboardCheck, ChevronRight, CornerDownLeft } from 'lucide-react';
 
 const KIND_ICON = {
   clause: Scale,
   doc: BookOpen,
   term: BrainCircuit,
   content: FileText,
+  cheat: BookMarked,
 };
 
 const KIND_LABEL = {
@@ -17,9 +18,10 @@ const KIND_LABEL = {
   doc: 'Документ',
   term: 'Термин',
   content: 'Материал',
+  cheat: 'Шпаргалка НПА',
 };
 
-export default function GlobalSearch({ open, onClose, onOpenKb, onOpenTerm, onOpenContent, onOpenExam }) {
+export default function GlobalSearch({ open, onClose, onOpenKb, onOpenCheat, onOpenTerm, onOpenContent, onOpenExam }) {
   const [q, setQ] = useState('');
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -69,11 +71,13 @@ export default function GlobalSearch({ open, onClose, onOpenKb, onOpenTerm, onOp
     onClose();
     if (r.kind === 'clause' || r.kind === 'doc') {
       onOpenKb?.(r.meta?.slug, r.meta?.clause);
+    } else if (r.kind === 'cheat') {
+      onOpenCheat?.(r.meta?.id);
     } else if (r.kind === 'term') {
       onOpenTerm?.(r.meta?.question);
     } else if (r.kind === 'content') {
       if (r.meta?.type === 'exam') onOpenExam?.(r.meta.id);
-      else onOpenContent?.(r.meta?.id, r.title);
+      else onOpenContent?.(r.meta?.id, r.meta?.type);
     }
   };
 
@@ -87,7 +91,7 @@ export default function GlobalSearch({ open, onClose, onOpenKb, onOpenTerm, onOp
           <input
             ref={inputRef}
             className="gs-input"
-            placeholder="Поиск по правилам, терминам, лекциям и экзаменам..."
+            placeholder="Поиск по правилам, УК/КоАП/ПК, терминам, лекциям..."
             value={q}
             onChange={e => setQ(e.target.value)}
           />
@@ -97,7 +101,7 @@ export default function GlobalSearch({ open, onClose, onOpenKb, onOpenTerm, onOp
         <div className="gs-body">
           {q.trim().length < 2 && (
             <div className="gs-hint">
-              <div><CornerDownLeft size={13} /> Введите минимум 2 символа. Например: <b>MG</b>, <b>поставка</b>, <b>статья 1.3</b></div>
+              <div><CornerDownLeft size={13} /> Введите минимум 2 символа. Например: <b>УК 37.1</b>, <b>MG</b>, <b>поставка</b>, <b>устав 12.1</b></div>
               <div className="gs-shortcuts"><kbd>↑</kbd><kbd>↓</kbd> — выбор <kbd>Enter</kbd> — открыть <kbd>Esc</kbd> — закрыть</div>
             </div>
           )}

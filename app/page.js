@@ -5,10 +5,11 @@ import Link from 'next/link';
 import {
   ArrowRight, Bell, BookMarked, BookOpen, BrainCircuit, CalendarDays,
   ClipboardCheck, FileSpreadsheet, FileText, GraduationCap, LayoutDashboard,
-  LogOut, Medal, Menu, Radio, Scale, Search, Settings2, Shield, Target,
+  LogOut, Medal, Menu, Moon, Radio, Scale, Search, Settings2, Shield, Sun, Target,
   UserCheck, X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/basePath';
+import { buildDeepPath } from '@/lib/deepLinks';
 import KnowledgeBase from '@/components/KnowledgeBase';
 import AtlasChat from '@/components/AtlasChat';
 import GlobalSearch from '@/components/GlobalSearch';
@@ -67,7 +68,17 @@ export default function AcademyApp() {
 
   const [gsOpen, setGsOpen] = useState(false);
   const [kbSlug, setKbSlug] = useState(null);
+  const [kbClause, setKbClause] = useState('');
+  const [cheatEntryId, setCheatEntryId] = useState(null);
+  const [cheatDoc, setCheatDoc] = useState(null);
+  const [eventId, setEventId] = useState(null);
+  const [requestId, setRequestId] = useState(null);
+  const [ticketsUnread, setTicketsUnread] = useState(0);
+  const [lecturePending, setLecturePending] = useState(0);
+  const [theme, setTheme] = useState('light');
+  const [highlightContentId, setHighlightContentId] = useState('');
   const [atlasPrefill, setAtlasPrefill] = useState('');
+  const [atlasTool, setAtlasTool] = useState('');
   const [dossierMemberId, setDossierMemberId] = useState(null);
   const [notifOpen, setNotifOpen] = useState(false);
 
@@ -82,6 +93,8 @@ export default function AcademyApp() {
       const j = await res.json();
       if (!res.ok) throw new Error(j.error || 'Ошибка загрузки');
       setData(j);
+      if (typeof j.ticketsUnread === 'number') setTicketsUnread(j.ticketsUnread);
+      if (typeof j.lectureRequestsPending === 'number') setLecturePending(j.lectureRequestsPending);
     } catch (e) {
       flash(e instanceof Error ? e.message : 'Ошибка загрузки', true);
     }
@@ -90,17 +103,79 @@ export default function AcademyApp() {
   useEffect(() => {
     let alive = true;
     queueMicrotask(() => { if (alive) load(); });
+    try {
+      if (document.documentElement.getAttribute('data-theme') === 'dark') setTheme('dark');
+    } catch {}
     return () => { alive = false; };
   }, [load]);
 
+  const toggleTheme = () => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    try {
+      if (next === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+      else document.documentElement.removeAttribute('data-theme');
+      localStorage.setItem('auvd-theme', next);
+    } catch {}
+  };
+
   useEffect(() => {
+    if (!data?.member) return;
+    const id = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (examId) return;
+      load();
+    }, 30_000);
+    return () => clearInterval(id);
+  }, [data?.member?.id, examId, load]);
+
+  const syncUrl = useCallback((params, replace = true) => {
     if (typeof window === 'undefined') return;
+    try {
+      const next = buildDeepPath(params);
+      const cur = window.location.pathname + window.location.search;
+      if (next === cur) return;
+      if (replace) window.history.replaceState(null, '', next);
+      else window.history.pushState(null, '', next);
+    } catch {}
+  }, []);
+
+  const applyLocation = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    const qTab = sp.get('tab');
     const hashTab = decodeURIComponent(window.location.hash.replace(/^#/, ''));
     const savedTab = (() => { try { return localStorage.getItem('auvd-tab') || ''; } catch { return ''; } })();
-    const next = hashTab || savedTab;
+    const next = qTab || hashTab || savedTab;
     if (next && NAV.some(n => n.id === next)) setTab(next);
-    setReady(true);
+
+    if (qTab === 'kb' && sp.get('doc')) {
+      setKbSlug(sp.get('doc'));
+      setKbClause(sp.get('clause') || '');
+    } else if (qTab === 'cheat') {
+      if (sp.get('id')) setCheatEntryId(sp.get('id'));
+      else if (sp.get('doc')) setCheatDoc(sp.get('doc'));
+    } else if (qTab === 'atlas') {
+      if (sp.get('q')) setAtlasPrefill(sp.get('q'));
+      if (sp.get('tool')) setAtlasTool(sp.get('tool'));
+    } else if (qTab === 'dossier' && sp.get('id')) {
+      setDossierMemberId(sp.get('id'));
+    } else if (qTab === 'requests' && sp.get('id')) {
+      setRequestId(sp.get('id'));
+    } else if (qTab === 'events' && sp.get('id')) {
+      setEventId(sp.get('id'));
+    } else if ((qTab === 'lectures' || qTab === 'materials') && sp.get('id')) {
+      setHighlightContentId(sp.get('id'));
+    }
   }, []);
+
+  useEffect(() => {
+    applyLocation();
+    setReady(true);
+    const onPop = () => applyLocation();
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [applyLocation]);
 
   const restoredScrolled = useRef(false);
   useEffect(() => {
@@ -117,8 +192,11 @@ export default function AcademyApp() {
   useEffect(() => {
     if (typeof window === 'undefined' || !ready) return;
     try { localStorage.setItem('auvd-tab', tab); } catch {}
-    try { window.history.replaceState(null, '', '#' + tab); } catch {}
-  }, [tab, ready]);
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get('tab') !== tab) {
+      syncUrl({ tab }, true);
+    }
+  }, [tab, ready, syncUrl]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -153,11 +231,43 @@ export default function AcademyApp() {
     } catch {}
   };
 
-  const openKb = (slug, clause) => {
+  const openKb = (slug, clause = '') => {
     setTab('kb');
     setMenuOpen(false);
-    if (slug) setKbSlug(slug);
-    if (clause) setTimeout(() => { window.location.hash = clause; }, 40);
+    if (slug) {
+      setKbSlug(slug);
+      setKbClause(clause || '');
+      syncUrl({ tab: 'kb', doc: slug, clause: clause || '' }, false);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openCheat = (entryId = null, docKey = null) => {
+    setTab('cheat');
+    setMenuOpen(false);
+    if (entryId) {
+      setCheatEntryId(entryId);
+      setCheatDoc(null);
+      syncUrl({ tab: 'cheat', id: entryId }, false);
+    } else if (docKey) {
+      setCheatDoc(docKey);
+      setCheatEntryId(null);
+      syncUrl({ tab: 'cheat', doc: docKey }, false);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openContent = (id, type) => {
+    if (type === 'exam') {
+      if (member) { setExamMode('exam'); setExamId(id); }
+      else flash('Войдите в академию, чтобы начать тест', true);
+      return;
+    }
+    const targetTab = type === 'lecture' ? 'lectures' : 'materials';
+    setTab(targetTab);
+    setMenuOpen(false);
+    setHighlightContentId(id || '');
+    syncUrl({ tab: targetTab, id: id || '' }, false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -165,13 +275,38 @@ export default function AcademyApp() {
     setTab('atlas');
     setMenuOpen(false);
     setAtlasPrefill(question);
+    syncUrl({ tab: 'atlas', q: question }, false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const openDossier = memberId => {
     setDossierMemberId(memberId);
     setTab('dossier');
     setMenuOpen(false);
+    syncUrl({ tab: 'dossier', id: memberId }, false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openTicket = id => {
+    setRequestId(id);
+    setTab('requests');
+    setMenuOpen(false);
+    syncUrl({ tab: 'requests', id }, false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openNotification = n => {
+    setNotifOpen(false);
+    const link = String(n?.link || '');
+    if (link.startsWith('requests:')) {
+      openTicket(link.slice('requests:'.length));
+    } else if (link.startsWith('events:')) {
+      const eid = link.slice('events:'.length);
+      setEventId(eid);
+      setTab('events');
+      syncUrl({ tab: 'events', id: eid }, false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   const trackView = useCallback(id => {
@@ -251,6 +386,8 @@ export default function AcademyApp() {
     setTab(id);
     setMenuOpen(false);
     setSearch('');
+    setHighlightContentId('');
+    syncUrl({ tab: id }, false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -316,6 +453,8 @@ export default function AcademyApp() {
                 >
                   <Icon size={18} />
                   {n.label}
+                  {n.id === 'requests' && ticketsUnread > 0 && <span className="nav-badge">{ticketsUnread}</span>}
+                  {n.id === 'reports' && staff && lecturePending > 0 && <span className="nav-badge">{lecturePending}</span>}
                   {tab === n.id && <span className="nav-dot" />}
                 </button>
               );
@@ -345,6 +484,15 @@ export default function AcademyApp() {
               <span className="tag"><span className="pulse" />ТАГАНСКИЙ</span>
               <button className="ghost-btn gs-trigger" type="button" onClick={() => setGsOpen(true)} title="Поиск (Ctrl+K)">
                 <Search size={15} /> <span className="gs-trigger-label">Поиск</span> <kbd className="gs-trigger-kbd">Ctrl K</kbd>
+              </button>
+              <button
+                className="ghost-btn"
+                type="button"
+                onClick={toggleTheme}
+                title={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
+                aria-label={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
+              >
+                {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
               </button>
               {member && (
                 <button
@@ -404,6 +552,8 @@ export default function AcademyApp() {
                   bookmarks={bookmarks}
                   onBookmark={toggleBookmark}
                   onView={trackView}
+                  highlightId={highlightContentId}
+                  tabName="lectures"
                 />
               </>
             )}
@@ -450,7 +600,14 @@ export default function AcademyApp() {
               </>
             )}
 
-            {tab === 'cheat' && <CheatSheet />}
+            {tab === 'cheat' && (
+              <CheatSheet
+                initialEntryId={cheatEntryId}
+                initialDoc={cheatDoc}
+                onConsumeInitial={() => { setCheatEntryId(null); setCheatDoc(null); }}
+                onUrlChange={p => syncUrl(p, true)}
+              />
+            )}
 
             {tab === 'materials' && (
               <>
@@ -462,25 +619,46 @@ export default function AcademyApp() {
                   bookmarks={bookmarks}
                   onBookmark={toggleBookmark}
                   onView={trackView}
+                  highlightId={highlightContentId}
+                  tabName="materials"
                 />
               </>
             )}
 
             {tab === 'requests' && (
-              <RequestsTab data={data} member={member} staff={staff} busy={busy} postAction={postAction} />
+              <RequestsTab
+                data={data}
+                member={member}
+                staff={staff}
+                initialTicketId={requestId}
+                onConsumeInitial={() => setRequestId(null)}
+                onSelectTicket={id => syncUrl(id ? { tab: 'requests', id } : { tab: 'requests' }, true)}
+                onOpenDossier={openDossier}
+                onUnreadChange={setTicketsUnread}
+              />
             )}
 
             {tab === 'reports' && <LectureReports member={member} isStaff={staff} />}
 
-            {tab === 'events' && <EventsTab member={member} staff={staff} />}
+            {tab === 'events' && (
+              <EventsTab
+                member={member}
+                staff={staff}
+                initialEventId={eventId}
+                onConsumeInitial={() => setEventId(null)}
+              />
+            )}
 
             {tab === 'ranks' && <RanksTab member={member} isStaff={staff} />}
 
             {tab === 'dossier' && staff && (
               <DossierTab
                 staff={staff}
+                currentUser={member}
                 initialMemberId={dossierMemberId}
                 onConsumeInitial={() => setDossierMemberId(null)}
+                onSelectMember={id => syncUrl({ tab: 'dossier', id }, true)}
+                onOpenTicket={openTicket}
               />
             )}
 
@@ -499,7 +677,9 @@ export default function AcademyApp() {
                 bookmarks={bookmarks}
                 onBookmark={toggleBookmark}
                 initialSlug={kbSlug}
-                onConsumeInitial={() => setKbSlug(null)}
+                initialClause={kbClause}
+                onConsumeInitial={() => { setKbSlug(null); setKbClause(''); }}
+                onUrlChange={p => syncUrl(p, true)}
               />
             )}
 
@@ -507,9 +687,13 @@ export default function AcademyApp() {
               <AtlasChat
                 member={member}
                 onOpenKb={openKb}
-                onOpenCheat={() => go('cheat')}
+                onOpenCheat={openCheat}
+                onOpenContent={openContent}
                 prefill={atlasPrefill}
                 onConsumePrefill={() => setAtlasPrefill('')}
+                initialTool={atlasTool}
+                onConsumeTool={() => setAtlasTool('')}
+                onToolChange={t => syncUrl(t ? { tab: 'atlas', tool: t } : { tab: 'atlas' }, true)}
               />
             )}
 
@@ -567,8 +751,9 @@ export default function AcademyApp() {
         open={gsOpen}
         onClose={() => setGsOpen(false)}
         onOpenKb={openKb}
+        onOpenCheat={id => { setGsOpen(false); openCheat(id); }}
         onOpenTerm={q => { setGsOpen(false); askAtlas(q); }}
-        onOpenContent={() => { setGsOpen(false); setTab('materials'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+        onOpenContent={(id, type) => { setGsOpen(false); openContent(id, type); }}
         onOpenExam={id => { setGsOpen(false); if (member) setExamId(id); else flash('Войдите в академию, чтобы начать тест', true); }}
       />
 
@@ -577,6 +762,7 @@ export default function AcademyApp() {
           notifications={notifications}
           onClose={() => setNotifOpen(false)}
           onRead={() => postAction('notifications:read')}
+          onOpen={openNotification}
         />
       )}
     </>

@@ -2,7 +2,7 @@
 
 import { X } from 'lucide-react';
 
-export default function NotificationsPanel({ notifications, onClose, onRead }) {
+export default function NotificationsPanel({ notifications, onClose, onRead, onOpen }) {
   return (
     <>
       <button className="backdrop" style={{ zIndex: 55 }} onClick={onClose} aria-label="Закрыть" />
@@ -13,7 +13,14 @@ export default function NotificationsPanel({ notifications, onClose, onRead }) {
         </div>
         <div className="notif-body">
           {notifications.length ? notifications.map(n => (
-            <div className={`notif-item ${n.read ? '' : 'is-unread'}`} key={n.id}>
+            <div
+              className={`notif-item ${n.read ? '' : 'is-unread'} ${n.link && onOpen ? 'is-clickable' : ''}`}
+              key={n.id}
+              onClick={() => { if (n.link && onOpen) onOpen(n); }}
+              role={n.link && onOpen ? 'button' : undefined}
+              tabIndex={n.link && onOpen ? 0 : undefined}
+              onKeyDown={e => { if (n.link && onOpen && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(n); } }}
+            >
               <span className="notif-bullet" />
               <div>
                 <b>{n.title}</b>

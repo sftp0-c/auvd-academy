@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
+import crypto from 'node:crypto';
 import { getDb, saveDb } from '@/lib/store';
-import { getSessionUser, publicMember, uid } from '@/lib/auth';
+import { getSessionUser, hashPassword, publicMember, uid } from '@/lib/auth';
 import { isStaff, isAdmin } from '@/lib/access';
 import { can } from '@/lib/permissions';
 import { audit, notify } from '@/lib/audit';
@@ -194,6 +195,7 @@ export async function GET(request) {
     interviews,
     events,
     eventCounts,
+    notes: ((db.memberNotes && db.memberNotes[target.id]) || []).slice().reverse(),
     viewsCount,
     bookmarksCount,
     totalLectures,
@@ -284,6 +286,65 @@ export async function POST(request) {
     audit(db, user, 'member:role', `${target.login}: ${prev} → ${body.role}`);
     saveDb(db);
     return ok('Роль обновлена');
+  }
+
+  if (action === 'member:reset-password') {
+    if (!isAdmin(user.role)) return err('Недостаточно прав', 403);
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+    const bytes = crypto.randomBytes(10);
+    let tempPassword = '';
+    for (let i = 0; i < 10; i++) tempPassword += alphabet[bytes[i] % alphabet.length];
+    target.passwordHash = hashPassword(tempPassword);
+    db.sessions = (db.sessions || []).filter(s => s.userId !== target.id);
+    audit(db, user, 'member:reset-password', target.login || target.name);
+    saveDb(db);
+    return ok('Пароль сброшен. Все сессии пользователя завершены.', { tempPassword });
+  }
+
+  if (action === 'member:archive') {
+    if (!isAdmin(user.role)) return err('Недостаточно прав', 403);
+    if (target.id === user.id) return err('Нельзя отправить в архив собственный аккаунт');
+    const archived = Boolean(body.archived);
+    target.archived = archived;
+    if (archived) {
+      db.sessions = (db.sessions || []).filter(s => s.userId !== target.id);
+    }
+    audit(db, user, archived ? 'member:archive' : 'member:restore', target.login || target.name);
+    saveDb(db);
+    return ok(archived ? 'Сотрудник перенесён в архив' : 'Сотрудник восстановлен из архива');
+  }
+
+  if (action === 'note:add') {
+    const text = String(body.text || '').trim().slice(0, 1000);
+    if (!text) return err('Введите текст заметки');
+    db.memberNotes = db.memberNotes || {};
+    db.memberNotes[target.id] = db.memberNotes[target.id] || [];
+    db.memberNotes[target.id].push({
+      id: uid(),
+      text,
+      authorId: user.id,
+      authorName: user.characterName || user.name || user.login || 'Штаб',
+      authorRole: user.role,
+      createdAt: Date.now(),
+    });
+    if (db.memberNotes[target.id].length > 50) {
+      db.memberNotes[target.id] = db.memberNotes[target.id].slice(-50);
+    }
+    saveDb(db);
+    return ok('Заметка добавлена');
+  }
+
+  if (action === 'note:delete') {
+    const list = (db.memberNotes && db.memberNotes[target.id]) || [];
+    const idx = list.findIndex(n => n.id === body.noteId);
+    if (idx < 0) return err('Заметка не найдена', 404);
+    const note = list[idx];
+    if (!isAdmin(user.role) && user.role !== 'leadership' && note.authorId !== user.id) {
+      return err('Можно удалять только свои заметки', 403);
+    }
+    list.splice(idx, 1);
+    saveDb(db);
+    return ok('Заметка удалена');
   }
 
   return err('Неизвестное действие');
