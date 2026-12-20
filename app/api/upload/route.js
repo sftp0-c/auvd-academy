@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import fs from 'node:fs';
 import path from 'node:path';
+import { UPLOADS_DIR } from '@/lib/paths';
 
-const UPLOAD_DIR = path.join(process.cwd(), 'public', 'uploads');
 const ALLOWED = {
   image: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
   video: ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-matroska'],
@@ -29,11 +29,11 @@ export async function POST(request) {
       return NextResponse.json({ error: `Слишком большой файл (максимум ${Math.round((MAX[kind] || MAX.image) / 1024 / 1024)} МБ)` }, { status: 400 });
     }
 
-    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
     const ext = (file.name?.split('.').pop() || (kind === 'video' ? 'mp4' : 'jpg')).toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin';
     const name = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
     const buffer = Buffer.from(await file.arrayBuffer());
-    fs.writeFileSync(path.join(UPLOAD_DIR, name), buffer);
+    fs.writeFileSync(path.join(UPLOADS_DIR, name), buffer);
 
     return NextResponse.json({
       ok: true,

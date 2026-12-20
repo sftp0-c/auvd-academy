@@ -1,0 +1,14 @@
+.git
+.github
+node_modules
+.next
+out
+build
+npm-debug.log*
+*.log
+.env*
+!.env.example
+data/db.json
+public/uploads/*
+!public/uploads/.gitkeep
+_tmp*

@@ -104,4 +104,28 @@ await test('база знаний и Атлас отвечают', async () => {
   assert.ok(a.json.answer.length > 20);
 });
 
+await test('health-check отвечает', async () => {
+  const r = await call('GET', '/api/health');
+  assert.equal(r.status, 200);
+  assert.equal(r.json.ok, true);
+});
+
+await test('шпаргалка: разделы, поиск и статья', async () => {
+  const list = await call('GET', '/api/cheatsheet');
+  assert.equal(list.status, 200);
+  assert.equal(list.json.meta.total, 1410);
+  assert.equal(list.json.docs.length, 30);
+  assert.ok(list.json.quick['УК'].length >= 40);
+  const q = await call('GET', '/api/cheatsheet?q=' + encodeURIComponent('убийство'));
+  assert.equal(q.status, 200);
+  assert.ok(q.json.results.length > 0);
+  const e = await call('GET', '/api/cheatsheet?id=' + encodeURIComponent('1:37.1'));
+  assert.equal(e.status, 200);
+  assert.ok(e.json.entry.penalty.startsWith('7 г.'));
+  assert.ok(e.json.entry.body.includes('\n'), 'в тексте статьи должны быть переносы строк');
+  const doc = await call('GET', '/api/cheatsheet?doc=' + encodeURIComponent('УК'));
+  assert.equal(doc.status, 200);
+  assert.equal(doc.json.entries.length, 305);
+});
+
 console.log((process.exitCode ? '\nЕСТЬ ОШИБКИ' : '\nВсе проверки пройдены') + ` (${passed} шт.)`);

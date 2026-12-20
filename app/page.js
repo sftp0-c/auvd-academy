@@ -9,6 +9,7 @@ import {
   Radio, Check, MessageSquareText, Activity, Clock3, ExternalLink,
   Scale, Bookmark, BookmarkCheck, Bell, Target, Sparkles, Dumbbell, Printer,
   ListChecks, CircleCheck, CircleX, RotateCcw, Trophy, FileSpreadsheet, Sparkles as Spark,
+  BookMarked,
 } from 'lucide-react';
 import KnowledgeBase from '@/components/KnowledgeBase';
 import AtlasChat from '@/components/AtlasChat';
@@ -16,6 +17,7 @@ import GlobalSearch from '@/components/GlobalSearch';
 import RequestsTab from '@/components/RequestsTab';
 import LectureReports from '@/components/LectureReports';
 import AdminCenter from '@/components/AdminCenter';
+import CheatSheet from '@/components/CheatSheet';
 
 const ROLE_LABELS = {
   guest: 'Гость', cadet: 'Курсант', instructor: 'Инструктор',
@@ -33,6 +35,7 @@ const NAV = [
   { id: 'lectures', label: 'Лекции', icon: BookOpen },
   { id: 'exams', label: 'Экзамены', icon: ClipboardCheck },
   { id: 'kb', label: 'База знаний', icon: Scale },
+  { id: 'cheat', label: 'Шпаргалка', icon: BookMarked },
   { id: 'materials', label: 'Материалы', icon: FileText },
   { id: 'requests', label: 'Заявки на курсы', icon: GraduationCap },
   { id: 'reports', label: 'Отчёты о лекциях', icon: FileSpreadsheet },
@@ -474,6 +477,10 @@ export default function AcademyApp() {
                   )) : <div className="empty">Результаты пока не записаны.</div>}
                 </div>
               </>
+            )}
+
+            {tab === 'cheat' && (
+              <CheatSheet />
             )}
 
             {tab === 'materials' && (
