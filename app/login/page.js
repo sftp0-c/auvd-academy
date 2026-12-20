@@ -6,8 +6,8 @@ import { ArrowLeft, LockKeyhole, ShieldCheck } from 'lucide-react';
 
 export default function LoginPage() {
   const [isRegister, setIsRegister] = useState(false);
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [login, setLogin] = useState('');
+  const [staticId, setStaticId] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -20,7 +20,11 @@ export default function LoginPage() {
       const res = await fetch('/api/auth', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: isRegister ? 'register' : 'login', email, password, name }),
+        body: JSON.stringify(
+          isRegister
+            ? { action: 'register', login, staticId, password }
+            : { action: 'login', login, password }
+        ),
       });
       const j = await res.json();
       if (!res.ok) throw new Error(j.error || 'Ошибка входа');
@@ -39,8 +43,8 @@ export default function LoginPage() {
           <div className="auth-mark">
             <ShieldCheck size={22} /> АКАДЕМИЯ УВД <span>ТАГАНСКИЙ ОКРУГ</span>
           </div>
-          <h1>{isRegister ? 'Создать аккаунт' : 'Личный кабинет'}</h1>
-          <p>Персональные курсы, экзамены, доступы и профиль персонажа.</p>
+          <h1>{isRegister ? 'Создать аккаунт' : 'Вход в академию'}</h1>
+          <p>Лекции, экзамены, база знаний и личный кабинет сотрудника.</p>
 
           <div className="auth-switch">
             <button type="button" className={!isRegister ? 'active' : ''} onClick={() => { setIsRegister(false); setError(''); }}>Вход</button>
@@ -48,29 +52,29 @@ export default function LoginPage() {
           </div>
 
           <form onSubmit={submit}>
+            <label className="field">
+              Ник
+              <input
+                required minLength={2} maxLength={40} autoComplete="username"
+                value={login} onChange={e => setLogin(e.target.value)} placeholder="Иван Кузнецов"
+              />
+            </label>
             {isRegister && (
               <label className="field">
-                Ваше имя
+                Статик
                 <input
-                  required minLength={2} maxLength={80} autoComplete="name"
-                  value={name} onChange={e => setName(e.target.value)} placeholder="Имя Фамилия"
+                  required pattern="\d{3}-\d{3}" title="Формат: 478-975"
+                  value={staticId} onChange={e => setStaticId(e.target.value)} placeholder="478-975"
                 />
               </label>
             )}
             <label className="field">
-              Электронная почта
-              <input
-                required type="email" autoComplete="email"
-                value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com"
-              />
-            </label>
-            <label className="field">
               Пароль
               <input
-                required type="password" minLength={10} maxLength={128}
+                required type="password" minLength={6} maxLength={128}
                 autoComplete={isRegister ? 'new-password' : 'current-password'}
                 value={password} onChange={e => setPassword(e.target.value)}
-                placeholder={isRegister ? 'Не менее 10 символов' : 'Ваш пароль'}
+                placeholder={isRegister ? 'Не менее 6 символов' : 'Ваш пароль'}
               />
             </label>
 

@@ -3,23 +3,34 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FileText, Plus, Trash2, X, Check, Upload, Image as ImageIcon, Video,
-  CalendarClock, UserRound, Users, BookOpen, Pencil, Loader2,
+  CalendarClock, UserRound, Users, BookOpen, Pencil, Loader2, Send, GraduationCap,
 } from 'lucide-react';
 
 function fmtDate(ts) {
   return ts ? new Date(ts).toLocaleDateString('ru-RU') : '—';
 }
 
-export default function LectureReports({ canCreate, canEdit, currentUserId }) {
+const REQ_STATUS = { pending: 'Ожидает', approved: 'Одобрена', rejected: 'Отклонена', done: 'Проведена' };
+
+export default function LectureReports({ member, isStaff }) {
   const [reports, setReports] = useState([]);
+  const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState(null);
+  const [staff, setStaff] = useState(!!isStaff);
+  const [canCreate, setCanCreate] = useState(false);
+  const [canEdit, setCanEdit] = useState(false);
+
+  const [reportModal, setReportModal] = useState(null);
+  const [reqModal, setReqModal] = useState(null);
+  const [reqForm, setReqForm] = useState({ nick: '', topic: '', when: '' });
   const [busy, setBusy] = useState(false);
   const [lightbox, setLightbox] = useState(null);
-  const [canEditAll, setCanEditAll] = useState(!!canEdit);
-  const [canCreateState, setCanCreateState] = useState(!!canCreate);
+
+  // подставляем ник из профиля при входе
+  useEffect(() => {
+    if (member) setReqForm(f => ({ ...f, nick: f.nick || member.characterName || member.login || member.name || '' }));
+  }, [member]);
 
   const load = useCallback(async () => {
     try {
@@ -27,8 +38,10 @@ export default function LectureReports({ canCreate, canEdit, currentUserId }) {
       const j = await res.json();
       if (!res.ok) throw new Error(j.error || 'Ошибка загрузки');
       setReports(j.reports || []);
-      setCanEditAll(!!j.canEdit);
-      setCanCreateState(!!j.canCreate);
+      setRequests(j.requests || []);
+      setStaff(!!j.staff);
+      setCanCreate(!!j.canCreate);
+      setCanEdit(!!j.canEdit);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Ошибка загрузки');
     } finally {
@@ -38,41 +51,44 @@ export default function LectureReports({ canCreate, canEdit, currentUserId }) {
 
   useEffect(() => { load(); }, [load]);
 
-  const startNew = () => {
-    setEditing({ id: '', conducted: '', lecturer: '', audience: '', date: new Date().toISOString().slice(0, 10), media: [], notes: '' });
-    setOpen(true);
+  const post = async (action, payload) => {
+    const res = await fetch('/api/reports', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, ...payload }),
+    });
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error || 'Ошибка');
+    return j;
   };
 
-  const startEdit = r => {
-    setEditing({ ...r, media: Array.isArray(r.media) ? [...r.media] : [] });
-    setOpen(true);
-  };
-
-  const remove = async id => {
+  const removeReport = async id => {
     if (!confirm('Удалить этот отчёт?')) return;
     setBusy(true);
-    try {
-      const res = await fetch('/api/reports', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'report:delete', id }),
-      });
-      const j = await res.json();
-      if (!res.ok) throw new Error(j.error || 'Ошибка удаления');
-      await load();
-    } catch (e) { setError(e instanceof Error ? e.message : 'Ошибка'); }
-    finally { setBusy(false); }
+    try { await post('report:delete', { id }); await load(); }
+    catch (e) { setError(e.message); } finally { setBusy(false); }
+  };
+
+  const removeRequest = async id => {
+    if (!confirm('Удалить запрос?')) return;
+    try { await post('request:delete', { id }); await load(); } catch (e) { setError(e.message); }
+  };
+
+  const setRequestStatus = async (id, status) => {
+    try { await post('request:status', { id, status }); await load(); } catch (e) { setError(e.message); }
   };
 
   return (
     <>
       <div className="section-head">
         <div>
-          <span className="overline">СЛУЖЕБНАЯ ДОКУМЕНТАЦИЯ</span>
-          <h1>Отчёты о проведении лекций</h1>
-          <p>Фиксация проведённых лекций и бесед: что провели, кто, кому, дата и медиаматериалы.</p>
+          <span className="overline">УЧЕБНЫЙ ПРОЦЕСС</span>
+          <h1>{staff ? 'Лекции и отчёты' : 'Записаться на лекцию'}</h1>
+          <p>{staff
+            ? 'Запросы курсантов на лекции и отчёты о проведённых занятиях.'
+            : 'Оставьте запрос: кто вы, что хотите пройти и когда вам удобно. Инструктор подтвердит время.'}</p>
         </div>
-        {canCreateState && (
-          <button className="btn btn-primary" onClick={startNew}>
+        {staff && canCreate && (
+          <button className="btn btn-primary" onClick={() => setReportModal({ id: '', conducted: '', lecturer: member?.name || '', audience: '', date: new Date().toISOString().slice(0, 10), media: [], notes: '' })}>
             <Plus size={16} /> Добавить отчёт
           </button>
         )}
@@ -80,65 +96,162 @@ export default function LectureReports({ canCreate, canEdit, currentUserId }) {
 
       {error && <div className="notice is-error">{error}<button onClick={() => setError('')}><X size={14} /></button></div>}
 
-      {loading ? (
-        <div className="loading-screen"><span className="spinner" /> Загрузка отчётов...</div>
-      ) : reports.length === 0 ? (
-        <div className="panel empty">
-          <FileText size={42} strokeWidth={1.2} style={{ opacity: 0.4, marginBottom: 10 }} />
-          <p>Отчётов пока нет. {canCreateState ? 'Нажмите «Добавить отчёт», чтобы зафиксировать первую лекцию.' : ''}</p>
-        </div>
-      ) : (
-        <div className="reports-list">
-          {reports.map(r => (
-            <article className="report-card" key={r.id}>
-              <div className="report-head">
-                <div className="report-num-badge"><BookOpen size={16} /></div>
-                <div className="report-head-main">
-                  <h3>{r.conducted}</h3>
-                  <div className="report-meta">
-                    <span><UserRound size={13} /> {r.lecturer}</span>
-                    <span><Users size={13} /> {r.audience}</span>
-                    <span><CalendarClock size={13} /> {r.date}</span>
-                  </div>
-                </div>
-                {(canEditAll || (currentUserId && r.createdBy === currentUserId)) && (
-                  <div className="report-actions">
-                    <button className="btn-mini" onClick={() => startEdit(r)}><Pencil size={13} /> Изменить</button>
-                    <button className="btn-mini danger" onClick={() => remove(r.id)}><Trash2 size={13} /> Удалить</button>
-                  </div>
-                )}
-              </div>
-              {r.notes && <p className="report-notes">{r.notes}</p>}
-              {Array.isArray(r.media) && r.media.length > 0 && (
-                <div className="report-media">
-                  {r.media.map((m, i) => (
-                    <button className="report-media-item" key={i} onClick={() => setLightbox({ media: r.media, index: i })}>
-                      {m.kind === 'video' ? (
-                        <>
-                          <video src={m.url} muted playsInline preload="metadata" />
-                          <span className="report-media-play"><Video size={20} /></span>
-                        </>
-                      ) : (
-                        <img src={m.url} alt={m.name || 'Фото'} loading="lazy" />
-                      )}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div className="report-foot">
-                <small>Составил: {r.createdByName || '—'} · {fmtDate(r.createdAt)}</small>
-              </div>
-            </article>
-          ))}
+      {/* ---- КУРСАНТ: форма запроса лекции ---- */}
+      {!staff && (
+        <div className="panel form-panel">
+          <h2>Запрос на лекцию</h2>
+          <div className="form-grid">
+            <label className="field">
+              <span className="field-num">1</span> Кто такой (ник)
+              <input
+                value={reqForm.nick}
+                onChange={e => setReqForm(f => ({ ...f, nick: e.target.value }))}
+                placeholder="Ваш ник / имя персонажа"
+              />
+            </label>
+            <label className="field">
+              <span className="field-num">2</span> Что пройти
+              <input
+                value={reqForm.topic}
+                onChange={e => setReqForm(f => ({ ...f, topic: e.target.value }))}
+                placeholder="Например: Начало службы"
+              />
+            </label>
+          </div>
+          <label className="field">
+            <span className="field-num">3</span> Когда пройти
+            <input
+              value={reqForm.when}
+              onChange={e => setReqForm(f => ({ ...f, when: e.target.value }))}
+              placeholder="Например: сегодня после 18:00, или 25.12 в 19:30"
+            />
+          </label>
+          <button
+            className="btn btn-primary"
+            disabled={busy}
+            onClick={async () => {
+              const nick = reqForm.nick.trim();
+              const topic = reqForm.topic.trim();
+              const when = reqForm.when.trim();
+              if (!nick || !topic || !when) { setError('Заполните все три поля'); return; }
+              setBusy(true);
+              try {
+                await post('request:create', { nick, topic, when });
+                setReqForm({ nick: member?.characterName || member?.login || member?.name || '', topic: '', when: '' });
+                await load();
+              } catch (e) { setError(e.message); } finally { setBusy(false); }
+            }}
+          >
+            <Send size={15} /> Отправить запрос
+          </button>
         </div>
       )}
 
-      {open && editing && (
+      {/* ---- ЗАПРОСЫ ЛЕКЦИЙ ---- */}
+      {requests.length > 0 && (
+        <>
+          <div className="section-head compact" style={{ marginTop: 26 }}>
+            <h2>{staff ? 'Запросы курсантов' : 'Мои запросы'}</h2>
+          </div>
+          <div className="reports-list">
+            {requests.map(r => (
+              <article className="report-card" key={r.id}>
+                <div className="report-head">
+                  <div className="report-num-badge"><GraduationCap size={16} /></div>
+                  <div className="report-head-main">
+                    <h3>{r.topic}</h3>
+                    <div className="report-meta">
+                      <span><UserRound size={13} /> {r.nick}</span>
+                      <span><CalendarClock size={13} /> {r.when}</span>
+                      <span>{fmtDate(r.createdAt)}</span>
+                    </div>
+                  </div>
+                  <span className={`pill ${r.status}`}>{REQ_STATUS[r.status] || r.status}</span>
+                  <div className="report-actions">
+                    {staff && r.status === 'pending' && (
+                      <>
+                        <button className="btn-mini" onClick={() => setRequestStatus(r.id, 'approved')}><Check size={13} /> Одобрить</button>
+                        <button className="btn-mini danger" onClick={() => setRequestStatus(r.id, 'rejected')}><X size={13} /> Отклонить</button>
+                      </>
+                    )}
+                    {staff && r.status === 'approved' && (
+                      <button className="btn-mini" onClick={() => setRequestStatus(r.id, 'done')}>Проведена</button>
+                    )}
+                    <button className="btn-mini danger" onClick={() => removeRequest(r.id)}><Trash2 size={13} /></button>
+                  </div>
+                </div>
+                {r.answer && <p className="report-notes">Ответ: {r.answer}</p>}
+              </article>
+            ))}
+          </div>
+        </>
+      )}
+
+      {/* ---- ОТЧЁТЫ ИНСТРУКТОРА ---- */}
+      {staff && (
+        <>
+          <div className="section-head compact" style={{ marginTop: 26 }}>
+            <h2>Отчёты о проведённых лекциях</h2>
+          </div>
+          {loading ? (
+            <div className="loading-screen"><span className="spinner" /> Загрузка...</div>
+          ) : reports.length === 0 ? (
+            <div className="panel empty">
+              <FileText size={42} strokeWidth={1.2} style={{ opacity: 0.4, marginBottom: 10 }} />
+              <p>Отчётов пока нет.{canCreate ? ' Нажмите «Добавить отчёт», чтобы зафиксировать лекцию.' : ''}</p>
+            </div>
+          ) : (
+            <div className="reports-list">
+              {reports.map(r => (
+                <article className="report-card" key={r.id}>
+                  <div className="report-head">
+                    <div className="report-num-badge"><BookOpen size={16} /></div>
+                    <div className="report-head-main">
+                      <h3>{r.conducted}</h3>
+                      <div className="report-meta">
+                        <span><UserRound size={13} /> {r.lecturer}</span>
+                        <span><Users size={13} /> {r.audience}</span>
+                        <span><CalendarClock size={13} /> {r.date}</span>
+                      </div>
+                    </div>
+                    <div className="report-actions">
+                      <button className="btn-mini" onClick={() => setReportModal({ ...r, media: [...(r.media || [])] })}><Pencil size={13} /> Изменить</button>
+                      <button className="btn-mini danger" onClick={() => removeReport(r.id)}><Trash2 size={13} /> Удалить</button>
+                    </div>
+                  </div>
+                  {r.notes && <p className="report-notes">{r.notes}</p>}
+                  {Array.isArray(r.media) && r.media.length > 0 && (
+                    <div className="report-media">
+                      {r.media.map((m, i) => (
+                        <button className="report-media-item" key={i} onClick={() => setLightbox({ media: r.media, index: i })}>
+                          {m.kind === 'video' ? (
+                            <>
+                              <video src={m.url} muted playsInline preload="metadata" />
+                              <span className="report-media-play"><Video size={20} /></span>
+                            </>
+                          ) : (
+                            <img src={m.url} alt={m.name || 'Фото'} loading="lazy" />
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="report-foot">
+                    <small>Составил: {r.createdByName || '—'} · {fmtDate(r.createdAt)}</small>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      {reportModal && (
         <ReportForm
-          editing={editing}
-          onChange={setEditing}
-          onClose={() => { setOpen(false); setEditing(null); }}
-          onSaved={async () => { await load(); setOpen(false); setEditing(null); }}
+          editing={reportModal}
+          onChange={setReportModal}
+          onClose={() => setReportModal(null)}
+          onSaved={async () => { await load(); setReportModal(null); }}
           busy={busy}
           setBusy={setBusy}
         />

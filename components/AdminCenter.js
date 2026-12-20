@@ -46,15 +46,32 @@ const TABS = [
 
 export default function AdminCenter({ data, postAction, adminAction, reload, admin }) {
   const [tab, setTab] = useState('news');
+  const can = data?.can || {};
+  const isStaff = admin || ['instructor', 'leadership'].includes(data?.member?.role);
 
-  if (!admin) {
+  if (!isStaff) {
     return <div className="panel empty">Недостаточно прав для управления академией.</div>;
   }
 
-  const allowed = [
-    'news', 'questions', 'exams', 'glossary', 'content', 'users',
-    ...(admin ? ['permissions', 'settings', 'backup', 'audit', 'analytics'] : []),
-  ].filter(id => TABS.some(t => t.id === id));
+  const access = id => {
+    if (admin) return true;
+    const map = {
+      news: can.newsEdit,
+      questions: can.interviewsEdit,
+      exams: can.examsEdit,
+      glossary: can.glossaryEdit,
+      content: can.contentEdit,
+      settings: can.settingsEdit,
+      users: false,
+      permissions: false,
+      backup: false,
+      audit: false,
+      analytics: false,
+    };
+    return !!map[id];
+  };
+
+  const allowed = TABS.filter(t => access(t.id)).map(t => t.id);
 
   return (
     <>
@@ -445,12 +462,23 @@ function ContentAdmin({ data, adminAction, reload }) {
   const all = (data.allContent || []).filter(c => c.type !== 'news');
   const [form, setForm] = useState({ id: '', type: 'lecture', title: '', description: '', body: '', url: '', access: 'cadet', cover: '', published: true });
   const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState(false);
 
   const save = async () => {
     setBusy(true);
     await adminAction('content:save', form);
     setBusy(false);
     setForm({ id: '', type: 'lecture', title: '', description: '', body: '', url: '', access: 'cadet', cover: '', published: true });
+    await reload();
+  };
+
+  const move = async (id, dir) => {
+    const ids = all.map(c => c.id);
+    const i = ids.indexOf(id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    await adminAction('content:reorder', { ids });
     await reload();
   };
 
@@ -474,9 +502,19 @@ function ContentAdmin({ data, adminAction, reload }) {
         </div>
         <label className="field">Название<input value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} /></label>
         <label className="field">Описание<input value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} /></label>
-        <label className="field">Текст<textarea rows={5} value={form.body} onChange={e => setForm({ ...form, body: e.target.value })} /></label>
+        <label className="field">Текст <small>Поддерживается Markdown: **жирный**, *курсив*, - списки, # заголовки</small>
+          <textarea rows={7} value={form.body} onChange={e => setForm({ ...form, body: e.target.value })} />
+        </label>
+        {form.body && (
+          <button className="btn-mini" style={{ marginBottom: 12 }} onClick={() => setPreview(v => !v)}>
+            {preview ? 'Скрыть предпросмотр' : 'Предпросмотр'}
+          </button>
+        )}
+        {preview && form.body && (
+          <div className="md-preview" dangerouslySetInnerHTML={{ __html: renderMarkdown(form.body) }} />
+        )}
         <label className="field">Ссылка на видео (YouTube) / источник<input value={form.url} onChange={e => setForm({ ...form, url: e.target.value })} placeholder="https://www.youtube.com/watch?v=..." /></label>
-        <label className="field">Обложка (URL)<input value={form.cover} onChange={e => setForm({ ...form, cover: e.target.value })} placeholder="/uploads/..." /></label>
+        <label className="field">Обложка (URL) <small>Пусто — возьмётся обложка YouTube автоматически</small><input value={form.cover} onChange={e => setForm({ ...form, cover: e.target.value })} placeholder="/uploads/..." /></label>
         <label className="leadership-override" style={{ marginBottom: 12 }}><input type="checkbox" checked={form.published} onChange={e => setForm({ ...form, published: e.target.checked })} /> Опубликовано</label>
         <button className="btn btn-primary" style={{ width: '100%' }} disabled={busy} onClick={save}><Save size={15} /> Сохранить</button>
       </div>
@@ -485,6 +523,8 @@ function ContentAdmin({ data, adminAction, reload }) {
         {all.map(c => (
           <div className="list-row wrap" key={c.id}>
             <span className="grow"><b>{c.title}</b><small>{TYPE_LABELS[c.type]} · {ROLE_LABELS[c.access]}{c.published === false ? ' · черновик' : ''}</small></span>
+            <button className="btn-mini" title="Выше" onClick={() => move(c.id, -1)}><ChevronUp size={13} /></button>
+            <button className="btn-mini" title="Ниже" onClick={() => move(c.id, 1)}><ChevronDown size={13} /></button>
             <button className="btn-mini" onClick={() => setForm({ ...c, published: c.published !== false, cover: c.cover || '' })}><Pencil size={13} /></button>
             <button className="btn-mini danger" onClick={async () => { if (confirm(`Удалить «${c.title}»?`)) { await adminAction('content:delete', { id: c.id }); await reload(); } }}><Trash2 size={13} /></button>
           </div>
@@ -492,6 +532,28 @@ function ContentAdmin({ data, adminAction, reload }) {
       </div>
     </div>
   );
+}
+
+/* ============ MARKDOWN (мини-рендер) ============ */
+function renderMarkdown(src) {
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const lines = String(src || '').split('\n');
+  const out = [];
+  let inList = false;
+  const fmt = s => esc(s)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*(.+?)\*/g, '<em>$1</em>')
+    .replace(/`(.+?)`/g, '<code>$1</code>');
+  for (let line of lines) {
+    const h = line.match(/^(#{1,3})\s+(.*)$/);
+    if (h) { if (inList) { out.push('</ul>'); inList = false; } out.push(`<h${h[1].length + 1}>${fmt(h[2])}</h${h[1].length + 1}>`); continue; }
+    const li = line.match(/^\s*[-*]\s+(.*)$/);
+    if (li) { if (!inList) { out.push('<ul>'); inList = true; } out.push(`<li>${fmt(li[1])}</li>`); continue; }
+    if (inList) { out.push('</ul>'); inList = false; }
+    if (line.trim()) out.push(`<p>${fmt(line)}</p>`);
+  }
+  if (inList) out.push('</ul>');
+  return out.join('');
 }
 
 /* ============ USERS ============ */
@@ -503,7 +565,7 @@ function UsersAdmin({ data, postAction }) {
       {members.map(m => (
         <div className="member-editor" key={m.id}>
           <span className="avatar">{String(m.name || '?').split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase()}</span>
-          <span className="who"><b>{m.name}</b><small>{m.email}</small></span>
+          <span className="who"><b>{m.name}</b><small>{(m.login || m.email) || '—'}{m.staticId ? ' · ' + m.staticId : ''}</small></span>
           <div className="member-inputs">
             <select defaultValue={m.role} onChange={e => e.currentTarget.dataset.role = e.target.value}>
               <option value="cadet">Курсант</option>
@@ -697,6 +759,19 @@ function AnalyticsAdmin({ data }) {
             <div className="progress-bar" style={{ width: 140 }}><i style={{ width: `${v.attempts ? Math.round(v.passed / v.attempts * 100) : 0}%` }} /></div>
           </div>
         )) : <div className="empty">Данных пока нет.</div>}
+      </div>
+
+      <div className="panel" style={{ marginTop: 14 }}>
+        <h2>Атлас: вопросы без ответа <span className="count">{(stats.atlasUnanswered || []).length}</span></h2>
+        <p className="muted" style={{ marginTop: 0 }}>Что спрашивали курсанты, но база знаний не смогла ответить — повод добавить материал.</p>
+        {(stats.atlasUnanswered || []).length ? stats.atlasUnanswered.map(a => (
+          <div className="list-row" key={a.id}>
+            <span className="grow">
+              <b>{a.question}</b>
+              <small>{new Date(a.createdAt).toLocaleString('ru-RU')}</small>
+            </span>
+          </div>
+        )) : <div className="empty">Таких вопросов нет — база знаний покрывает запросы.</div>}
       </div>
     </div>
   );

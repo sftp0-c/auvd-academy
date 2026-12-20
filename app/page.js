@@ -35,11 +35,11 @@ const NAV = [
   { id: 'kb', label: 'База знаний', icon: Scale },
   { id: 'materials', label: 'Материалы', icon: FileText },
   { id: 'requests', label: 'Заявки на курсы', icon: GraduationCap },
-  { id: 'reports', label: 'Отчёты о лекциях', icon: FileSpreadsheet, staff: true },
+  { id: 'reports', label: 'Отчёты о лекциях', icon: FileSpreadsheet },
   { id: 'interviews', label: 'Обзвоны', icon: Radio, staff: true },
   { id: 'atlas', label: 'Атлас AI', icon: BrainCircuit },
   { id: 'profile', label: 'Мой профиль', icon: Target },
-  { id: 'admin', label: 'Администрирование', icon: Settings2, admin: true },
+  { id: 'admin', label: 'Администрирование', icon: Settings2, staff: true },
 ];
 
 const EXAM_IDS = ['exam-start', 'exam-law', 'exam-events'];
@@ -69,6 +69,8 @@ function initials(name) {
 export default function AcademyApp() {
   const [data, setData] = useState(null);
   const [tab, setTab] = useState('home');
+  const [ready, setReady] = useState(false);
+  const scrollMemory = useRef({});
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [examId, setExamId] = useState(null);
@@ -127,6 +129,46 @@ export default function AcademyApp() {
     return () => { alive = false; };
   }, [load]);
 
+  /* ---------- Сохранение вкладки и позиции скролла ---------- */
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    // восстановление вкладки: hash -> localStorage -> home
+    const hashTab = decodeURIComponent(window.location.hash.replace(/^#/, ''));
+    const savedTab = (() => { try { return localStorage.getItem('auvd-tab') || ''; } catch { return ''; } })();
+    const candidate = hashTab || savedTab;
+    if (candidate && NAV.some(n => n.id === candidate)) setTab(candidate);
+    setReady(true);
+  }, []);
+
+  // восстановление скролла — только при первой отрисовке вкладки после загрузки/обновления
+  const restoredScrolled = useRef(false);
+  useEffect(() => {
+    if (typeof window === 'undefined' || !ready || !data || restoredScrolled.current) return;
+    restoredScrolled.current = true;
+    const savedY = (() => { try { return Number(sessionStorage.getItem('auvd-scroll:' + tab)) || 0; } catch { return 0; } })();
+    if (savedY > 0) {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => window.scrollTo({ top: savedY, behavior: 'instant' }));
+      });
+    }
+  }, [ready, data, tab]);
+
+  // при смене вкладки сохраняем её и запоминаем скролл
+  useEffect(() => {
+    if (typeof window === 'undefined' || !ready) return;
+    try { localStorage.setItem('auvd-tab', tab); } catch {}
+    try { window.history.replaceState(null, '', '#' + tab); } catch {}
+  }, [tab, ready]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onScroll = () => {
+      try { sessionStorage.setItem('auvd-scroll:' + tab, String(window.scrollY)); } catch {}
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [tab]);
+
   // Ctrl+K / Cmd+K — глобальный поиск
   useEffect(() => {
     const onKey = e => {
@@ -175,15 +217,7 @@ export default function AcademyApp() {
     }).catch(() => {});
   }, []);
 
-  // teaser autoplay on first visit (guest, home)
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    if (window.location.hash === '#no-teaser') return;
-    const seen = window.localStorage.getItem('auvd-teaser-seen');
-    if (seen) return;
-    const t = setTimeout(() => setTeaser(true), 1400);
-    return () => clearTimeout(t);
-  }, []);
+  // тизер открывается только по кнопке — автозапуск убран по просьбе
 
   const role = data?.member?.role || 'guest';
   const staff = role === 'instructor' || role === 'leadership' || role === 'admin';
@@ -460,12 +494,8 @@ export default function AcademyApp() {
               <RequestsTab data={data} member={member} staff={staff} busy={busy} postAction={postAction} />
             )}
 
-            {tab === 'reports' && staff && (
-              <LectureReports
-                canCreate={data.can ? data.can.reportsCreate : role !== 'cadet'}
-                canEdit={data.can ? data.can.reportsEdit : admin}
-                currentUserId={member?.id}
-              />
+            {tab === 'reports' && (
+              <LectureReports member={member} isStaff={staff} />
             )}
 
             {tab === 'interviews' && staff && (
@@ -692,7 +722,7 @@ function Card({ item, onExam, index, bookmarks = [], onBookmark, onView }) {
           <summary>
             {vid ? 'Смотреть лекцию и читать' : 'Читать материал'} <ChevronRight size={14} />
           </summary>
-          {vid && <LectureVideo videoId={vid} title={item.title} />}
+          {vid && <LectureVideo videoId={vid} title={item.title} cover={item.cover} />}
           {item.body && <div className="card-body">{item.body}</div>}
         </details>
       )}
@@ -719,8 +749,9 @@ function Card({ item, onExam, index, bookmarks = [], onBookmark, onView }) {
   );
 }
 
-function LectureVideo({ videoId, title }) {
+function LectureVideo({ videoId, title, cover }) {
   const [play, setPlay] = useState(false);
+  const src = cover || POSTERS[videoId] || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
   return (
     <div className="lecture-video">
       {play ? (
@@ -734,7 +765,7 @@ function LectureVideo({ videoId, title }) {
         />
       ) : (
         <button className="lecture-preview" onClick={() => setPlay(true)} title="Смотреть лекцию на сайте">
-          <img src={POSTERS[videoId] || '/academy-home.jpg'} alt={`Обложка: ${title}`} />
+          <img src={src} alt={`Обложка: ${title}`} onError={e => { if (!e.currentTarget.src.includes('/academy-home.jpg')) e.currentTarget.src = '/academy-home.jpg'; }} />
           <span className="play-badge"><span>▶</span></span>
           <span className="play-label">Смотреть лекцию</span>
         </button>

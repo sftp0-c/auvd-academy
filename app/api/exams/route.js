@@ -25,17 +25,24 @@ function shuffle(arr) {
   return a;
 }
 
-function publicQuestions(questions, shuffleOptions) {
-  return questions.map(q => {
-    let options = q.options;
-    let answer = q.answer;
-    if (shuffleOptions) {
-      const idx = shuffle(options.map((_, i) => i));
-      options = idx.map(i => q.options[i]);
-      answer = idx.indexOf(q.answer);
-    }
-    return { id: q.id, text: q.text, options, answer };
-  });
+/** Создаёт персональную версию экзамена: вопросы и варианты в случайном порядке. */
+function makeAttempt(db, userId, exam) {
+  const qOrder = shuffle(exam.questions.map(q => q.id));
+  const optionMaps = {};
+  const answerKey = {};
+  for (const q of exam.questions) {
+    const idx = shuffle(q.options.map((_, i) => i));
+    optionMaps[q.id] = idx;
+    answerKey[q.id] = idx.indexOf(q.answer);
+  }
+  const session = { qOrder, optionMaps, answerKey, createdAt: Date.now() };
+  db.attemptSessions = db.attemptSessions || {};
+  db.attemptSessions[`${userId}:${exam.spec.id}`] = session;
+  return session;
+}
+
+function getAttemptSession(db, userId, examId) {
+  return (db.attemptSessions || {})[`${userId}:${examId}`] || null;
 }
 
 export async function GET(request) {
@@ -59,8 +66,10 @@ export async function GET(request) {
   if (mode === 'train') {
     const count = Math.min(Math.max(Number(request.nextUrl.searchParams.get('count')) || 10, 3), exam.questions.length);
     const picked = shuffle(exam.questions).slice(0, count);
-    const withAnswers = publicQuestions(picked, true);
-    // store the shuffle mapping server-side so the POST can check
+    const withAnswers = picked.map(q => {
+      const idx = shuffle(q.options.map((_, i) => i));
+      return { id: q.id, text: q.text, options: idx.map(i => q.options[i]), answer: idx.indexOf(q.answer) };
+    });
     return NextResponse.json({
       spec: exam.spec,
       mode: 'train',
@@ -70,7 +79,19 @@ export async function GET(request) {
     }, { headers: { 'Cache-Control': 'no-store' } });
   }
 
-  const questions = exam.questions.map(q => ({ id: q.id, text: q.text, options: q.options }));
+  // Real exam: индивидуальная версия для пользователя (вопросы и варианты перемешаны)
+  const session = makeAttempt(db, user.id, exam);
+  saveDb(db);
+
+  const byId = Object.fromEntries(exam.questions.map(q => [q.id, q]));
+  const questions = session.qOrder
+    .map(id => byId[id])
+    .filter(Boolean)
+    .map(q => ({
+      id: q.id,
+      text: q.text,
+      options: session.optionMaps[q.id].map(i => q.options[i]),
+    }));
 
   return NextResponse.json({
     spec: exam.spec,
@@ -138,9 +159,13 @@ export async function POST(request) {
   const answers = body.answers || {};
   const mistakes = [];
   let score = 0;
+  const session = getAttemptSession(db, user.id, body.examId);
+
   for (const q of exam.questions) {
     const given = Number(answers[q.id]);
-    if (Number.isInteger(given) && given === q.answer) {
+    // Если у пользователя была персональная версия — правильный ответ берём из неё
+    const correct = session && q.id in (session.answerKey || {}) ? Number(session.answerKey[q.id]) : q.answer;
+    if (Number.isInteger(given) && given === correct) {
       score += 1;
     } else {
       mistakes.push({ questionId: q.id, explanation: q.explanation || '' });
@@ -159,6 +184,9 @@ export async function POST(request) {
   } else {
     state.nextAt = state.attempts >= ATTEMPT_LIMIT ? 0 : now + RETRY_DELAY;
   }
+
+  // Новая попытка = новая перемешанная версия
+  if (db.attemptSessions) delete db.attemptSessions[`${user.id}:${body.examId}`];
 
   db.results.push({
     id: uid(),

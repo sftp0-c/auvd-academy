@@ -265,12 +265,15 @@ export async function POST(request) {
     return NextResponse.json({ error: 'Задайте вопрос' }, { status: 400 });
   }
 
+  const res = answer(question, db, user.role);
   db.atlasLog = db.atlasLog || [];
-  db.atlasLog.push({ id: uid(), memberId: user.id, question, createdAt: Date.now() });
+  db.atlasLog.push({
+    id: uid(), memberId: user.id, question, createdAt: Date.now(),
+    kind: res.kind, unanswered: res.kind === 'none',
+  });
   if (db.atlasLog.length > 500) db.atlasLog = db.atlasLog.slice(-500);
   saveDb(db);
 
-  const res = answer(question, db, user.role);
   return NextResponse.json({
     answer: res.answer,
     sources: res.sources || [],
