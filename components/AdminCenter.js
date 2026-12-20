@@ -641,6 +641,7 @@ function SettingsAdmin({ data, adminAction, reload }) {
   };
 
   return (
+    <div className="two-col">
     <div className="panel form-panel" style={{ maxWidth: 760 }}>
       <h2>Настройки сайта</h2>
       <label className="field">Заголовок hero <small>Перенос строки — новая строка</small>
@@ -661,6 +662,41 @@ function SettingsAdmin({ data, adminAction, reload }) {
       <label className="field">Курсы для заявок <small>По одному на строку</small>
         <textarea rows={4} value={coursesText} onChange={e => setCoursesText(e.target.value)} /></label>
       <button className="btn btn-primary" disabled={busy} onClick={save}><Save size={15} /> Сохранить настройки</button>
+    </div>
+    <BroadcastPanel adminAction={adminAction} />
+    </div>
+  );
+}
+
+function BroadcastPanel({ adminAction }) {
+  const [title, setTitle] = useState('');
+  const [text, setText] = useState('');
+  const [scope, setScope] = useState('all');
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    if (!title.trim() || !text.trim()) return;
+    setBusy(true);
+    await adminAction('broadcast', { title, text, scope });
+    setBusy(false);
+    setTitle(''); setText('');
+  };
+  return (
+    <div className="panel">
+      <h2>Рассылка уведомлений</h2>
+      <p className="muted" style={{ marginTop: 0 }}>Отправить уведомление всем или выбранной роли.</p>
+      <label className="field">Кому
+        <select value={scope} onChange={e => setScope(e.target.value)}>
+          <option value="all">Всем</option>
+          <option value="cadet">Курсантам</option>
+          <option value="instructor">Инструкторам</option>
+          <option value="leadership">Руководству</option>
+        </select>
+      </label>
+      <label className="field">Заголовок<input value={title} onChange={e => setTitle(e.target.value)} placeholder="Например: Общее построение" /></label>
+      <label className="field">Текст<textarea rows={4} value={text} onChange={e => setText(e.target.value)} placeholder="Сегодня в 19:00 общее построение..." /></label>
+      <button className="btn btn-primary" style={{ width: '100%' }} disabled={busy || !title.trim() || !text.trim()} onClick={send}>
+        <Save size={15} /> Отправить
+      </button>
     </div>
   );
 }

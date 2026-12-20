@@ -323,6 +323,21 @@ export async function POST(request) {
     return ok('Термин удалён');
   }
 
+  /* ================= BROADCAST ================= */
+  if (action === 'broadcast') {
+    if (!can(role, 'settings:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    const title = str(body.title, 120).trim();
+    const text = str(body.text, 1000).trim();
+    if (!title || !text) return err('Укажите заголовок и текст уведомления');
+    const scope = ['all', 'cadet', 'instructor', 'leadership'].includes(body.scope) ? body.scope : 'all';
+    const targets = (db.users || []).filter(u => scope === 'all' || u.role === scope);
+    if (!targets.length) return err('Нет пользователей для рассылки');
+    for (const u of targets) notify(db, u.id, title, text);
+    audit(db, user, 'broadcast', `${title} → ${targets.length} получателей`);
+    saveDb(db);
+    return ok(`Уведомление отправлено: ${targets.length} получателей`);
+  }
+
   /* ================= SETTINGS ================= */
   if (action === 'settings:save') {
     if (!can(role, 'settings:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
