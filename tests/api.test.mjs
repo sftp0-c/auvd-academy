@@ -128,4 +128,44 @@ await test('шпаргалка: разделы, поиск и статья', asy
   assert.equal(doc.json.entries.length, 305);
 });
 
+await test('повышения: справочник и прогресс курсанта', async () => {
+  const r = await call('GET', '/api/ranks', null, cookie);
+  assert.equal(r.status, 200);
+  assert.ok(r.json.ranks.activities.length >= 20);
+  assert.ok(r.json.ranks.courses.length >= 2);
+  assert.ok(r.json.me.progress, 'у курсанта должен быть прогресс к следующему званию');
+  assert.equal(r.json.me.canJournal, false);
+});
+
+await test('повышения: курсант не может вносить баллы', async () => {
+  const r = await call('POST', '/api/ranks', { action: 'entry:save', activityId: 'a-intro', whoAccepted: '@x', whoFrom: '@y', date: '2026-12-21' }, cookie);
+  assert.equal(r.status, 403);
+});
+
+await test('повышения: инструктор вносит баллы, они считаются', async () => {
+  if (!adminCookie) return;
+  const e = await call('POST', '/api/ranks', { action: 'entry:save', activityId: 'a-interview', whoAccepted: '@admin', whoFrom: '@cadet', date: '2026-12-21', count: 2 }, adminCookie);
+  assert.equal(e.status, 200);
+  const r = await call('GET', '/api/ranks', null, adminCookie);
+  assert.ok(r.json.me.totals.all >= 60);
+  assert.ok(r.json.me.totals.interviews >= 60);
+});
+
+await test('календарь: события и ответ «Буду»', async () => {
+  const list = await call('GET', '/api/events', null, cookie);
+  assert.equal(list.status, 200);
+  assert.ok(Array.isArray(list.json.events));
+  if (!adminCookie) return;
+  const ev = await call('POST', '/api/events', { action: 'event:save', title: 'Тестовый сбор', type: 'сбор', startsAt: Date.now() + 86400000, durationMin: 30, limit: 0 }, adminCookie);
+  assert.equal(ev.status, 200);
+  const after = await call('GET', '/api/events', null, adminCookie);
+  const created = after.json.events.find(x => x.title === 'Тестовый сбор');
+  assert.ok(created, 'событие не найдено');
+  const rsvp = await call('POST', '/api/events', { action: 'event:rsvp', id: created.id, value: 'going' }, cookie);
+  assert.equal(rsvp.status, 200);
+  const list2 = await call('GET', '/api/events', null, cookie);
+  assert.equal(list2.json.events.find(x => x.id === created.id).my, 'going');
+  await call('POST', '/api/events', { action: 'event:delete', id: created.id }, adminCookie);
+});
+
 console.log((process.exitCode ? '\nЕСТЬ ОШИБКИ' : '\nВсе проверки пройдены') + ` (${passed} шт.)`);

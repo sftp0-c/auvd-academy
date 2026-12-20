@@ -9,7 +9,7 @@ import {
   Radio, Check, MessageSquareText, Activity, Clock3, ExternalLink,
   Scale, Bookmark, BookmarkCheck, Bell, Target, Sparkles, Dumbbell, Printer,
   ListChecks, CircleCheck, CircleX, RotateCcw, Trophy, FileSpreadsheet, Sparkles as Spark,
-  BookMarked,
+  BookMarked, CalendarDays, Medal,
 } from 'lucide-react';
 import KnowledgeBase from '@/components/KnowledgeBase';
 import AtlasChat from '@/components/AtlasChat';
@@ -18,6 +18,8 @@ import RequestsTab from '@/components/RequestsTab';
 import LectureReports from '@/components/LectureReports';
 import AdminCenter from '@/components/AdminCenter';
 import CheatSheet from '@/components/CheatSheet';
+import EventsTab from '@/components/EventsTab';
+import RanksTab from '@/components/RanksTab';
 
 const ROLE_LABELS = {
   guest: 'Гость', cadet: 'Курсант', instructor: 'Инструктор',
@@ -39,6 +41,8 @@ const NAV = [
   { id: 'materials', label: 'Материалы', icon: FileText },
   { id: 'requests', label: 'Заявки на курсы', icon: GraduationCap },
   { id: 'reports', label: 'Отчёты о лекциях', icon: FileSpreadsheet },
+  { id: 'events', label: 'Календарь сборов', icon: CalendarDays },
+  { id: 'ranks', label: 'Повышения и баллы', icon: Medal },
   { id: 'interviews', label: 'Обзвоны', icon: Radio, staff: true },
   { id: 'atlas', label: 'Атлас AI', icon: BrainCircuit },
   { id: 'profile', label: 'Мой профиль', icon: Target },
@@ -503,6 +507,14 @@ export default function AcademyApp() {
 
             {tab === 'reports' && (
               <LectureReports member={member} isStaff={staff} />
+            )}
+
+            {tab === 'events' && (
+              <EventsTab member={member} staff={staff} />
+            )}
+
+            {tab === 'ranks' && (
+              <RanksTab member={member} isStaff={staff} />
             )}
 
             {tab === 'interviews' && staff && (

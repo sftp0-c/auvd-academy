@@ -24,6 +24,7 @@ const PERMISSION_LABELS = [
   ['reports:view', 'Смотреть отчёты о лекциях'],
   ['reports:create', 'Создавать отчёты о лекциях'],
   ['reports:edit', 'Редактировать все отчёты'],
+  ['events:edit', 'События календаря'],
   ['settings:edit', 'Настройки сайта'],
   ['users:edit', 'Пользователи'],
   ['backup:manage', 'Резервные копии'],
