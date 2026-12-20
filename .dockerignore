@@ -12,3 +12,6 @@ data/db.json
 public/uploads/*
 !public/uploads/.gitkeep
 _tmp*
+
+*.sqlite*
+data/db.json*

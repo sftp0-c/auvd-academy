@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getDb, saveDb } from '@/lib/store';
+import { getDb, saveDb, publicSettings } from '@/lib/store';
 import { getSessionUser, publicMember, uid } from '@/lib/auth';
 import { canSee, isStaff, isAdmin } from '@/lib/access';
 import { can } from '@/lib/permissions';
@@ -24,7 +24,7 @@ export async function GET(request) {
     content: content.map(c => ({ ...c, attachments: c.attachments || [], cover: c.cover || '' })),
     signedIn: !!user,
     configured: { gemini: false, forms: true, database: true },
-    settings: db.settings || {},
+    settings: publicSettings(db),
     announcement: (db.settings && db.settings.announcement) || '',
     applications: (db.applications || []).filter(a => (isStaff(role) ? true : a.memberId === user?.id)),
     results: (db.results || []).filter(r => (isStaff(role) ? true : r.memberId === user?.id)),
@@ -62,6 +62,7 @@ export async function GET(request) {
     payload.trash = db.trash || [];
     payload.glossaryCount = (db.glossary || []).length;
     payload.criteria = db.criteria || [];
+    payload.adminInviteCode = (db.settings && db.settings.inviteCode) || '';
   }
 
   return NextResponse.json(payload, { headers: { 'Cache-Control': 'no-store' } });

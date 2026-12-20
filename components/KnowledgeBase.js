@@ -1,5 +1,7 @@
 'use client';
 
+import { apiFetch } from '@/lib/basePath';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen, Search, ChevronDown, ChevronRight, Copy, Check, Printer, ExternalLink,
@@ -33,7 +35,7 @@ export default function KnowledgeBase({ bookmarks = [], onBookmark, initialSlug,
   const isBookmarked = (kind, ref) => bookmarks.some(b => b.kind === kind && b.ref === ref);
 
   useEffect(() => {
-    fetch('/api/kb', { cache: 'no-store' })
+    apiFetch('/api/kb', { cache: 'no-store' })
       .then(r => r.json())
       .then(j => {
         setDocs(j.documents || []);
@@ -49,7 +51,7 @@ export default function KnowledgeBase({ bookmarks = [], onBookmark, initialSlug,
     setHits(null);
     setQ('');
     try {
-      const r = await fetch(`/api/kb?doc=${encodeURIComponent(slug)}`, { cache: 'no-store' });
+      const r = await apiFetch(`/api/kb?doc=${encodeURIComponent(slug)}`, { cache: 'no-store' });
       const j = await r.json();
       if (r.ok && j.document) {
         setDoc(j.document);
@@ -83,7 +85,7 @@ export default function KnowledgeBase({ bookmarks = [], onBookmark, initialSlug,
     if (query.length < 2) { setHits(null); return; }
     const t = setTimeout(async () => {
       try {
-        const r = await fetch(`/api/kb?q=${encodeURIComponent(query)}`, { cache: 'no-store' });
+        const r = await apiFetch(`/api/kb?q=${encodeURIComponent(query)}`, { cache: 'no-store' });
         const j = await r.json();
         setHits(j.hits || []);
       } catch { setHits([]); }

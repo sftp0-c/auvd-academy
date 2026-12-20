@@ -1,5 +1,7 @@
 'use client';
 
+import { apiFetch } from '@/lib/basePath';
+
 import { useEffect, useRef, useState } from 'react';
 import { Search, X, BookOpen, Scale, FileText, BrainCircuit, ClipboardCheck, ChevronRight, CornerDownLeft } from 'lucide-react';
 
@@ -41,7 +43,7 @@ export default function GlobalSearch({ open, onClose, onOpenKb, onOpenTerm, onOp
     setLoading(true);
     const t = setTimeout(async () => {
       try {
-        const r = await fetch(`/api/search?q=${encodeURIComponent(query)}`, { cache: 'no-store' });
+        const r = await apiFetch(`/api/search?q=${encodeURIComponent(query)}`, { cache: 'no-store' });
         const j = await r.json();
         setResults(j.results || []);
         setSel(0);

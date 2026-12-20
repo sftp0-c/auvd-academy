@@ -1,5 +1,7 @@
 'use client';
 
+import { apiFetch } from '@/lib/basePath';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CalendarDays, Plus, X, Check, Trash2, Pencil, MapPin, Clock3, Users,
@@ -45,7 +47,7 @@ export default function EventsTab({ member, staff }) {
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch('/api/events', { cache: 'no-store' });
+      const res = await apiFetch('/api/events', { cache: 'no-store' });
       const j = await res.json();
       if (!res.ok) throw new Error(j.error || 'Ошибка загрузки');
       setData(j);
@@ -59,7 +61,7 @@ export default function EventsTab({ member, staff }) {
   useEffect(() => { load(); }, [load]);
 
   const post = async (action, payload) => {
-    const res = await fetch('/api/events', {
+    const res = await apiFetch('/api/events', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action, ...payload }),
     });
@@ -107,7 +109,7 @@ export default function EventsTab({ member, staff }) {
     setOpenRsvps(o => ({ ...o, [ev.id]: next }));
     if (next && !rsvpLists[ev.id]) {
       try {
-        const res = await fetch('/api/events', {
+        const res = await apiFetch('/api/events', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'event:rsvps', id: ev.id }),
         });
@@ -275,7 +277,7 @@ function EventForm({ editing, onChange, onClose, onSaved, busy, setBusy }) {
     if (!editing.startsAt) return setFormError('Укажите дату и время начала');
     setBusy(true);
     try {
-      const res = await fetch('/api/events', {
+      const res = await apiFetch('/api/events', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'event:save',

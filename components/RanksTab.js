@@ -1,5 +1,7 @@
 'use client';
 
+import { apiFetch } from '@/lib/basePath';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Medal, Plus, X, Check, Trash2, Pencil, ChevronDown, ChevronRight, Upload,
@@ -45,7 +47,7 @@ export default function RanksTab({ member, isStaff }) {
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch('/api/ranks', { cache: 'no-store' });
+      const res = await apiFetch('/api/ranks', { cache: 'no-store' });
       const j = await res.json();
       if (!res.ok) throw new Error(j.error || 'Ошибка загрузки');
       setData(j);
@@ -59,7 +61,7 @@ export default function RanksTab({ member, isStaff }) {
   useEffect(() => { load(); }, [load]);
 
   const post = async (action, payload) => {
-    const res = await fetch('/api/ranks', {
+    const res = await apiFetch('/api/ranks', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action, ...payload }),
     });
@@ -534,7 +536,7 @@ function EntryForm({ editing, activities, onChange, onClose, onSaved, busy, setB
         const fd = new FormData();
         fd.append('file', file);
         fd.append('kind', isVideo ? 'video' : 'image');
-        const res = await fetch('/api/upload', { method: 'POST', body: fd });
+        const res = await apiFetch('/api/upload', { method: 'POST', body: fd });
         const j = await res.json();
         if (!res.ok) throw new Error(j.error || 'Ошибка загрузки');
         added.push({ url: j.url, kind: j.kind, name: j.name || file.name, size: j.size || file.size });
@@ -555,7 +557,7 @@ function EntryForm({ editing, activities, onChange, onClose, onSaved, busy, setB
     if (!String(editing.date || '').trim()) return setFormError('Поле 4: укажите дату');
     setBusy(true);
     try {
-      const res = await fetch('/api/ranks', {
+      const res = await apiFetch('/api/ranks', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'entry:save',

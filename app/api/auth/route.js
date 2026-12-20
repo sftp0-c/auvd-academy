@@ -1,13 +1,23 @@
 import { NextResponse } from 'next/server';
 import { getDb, saveDb } from '@/lib/store';
-import { COOKIE_NAME, hashPassword, verifyPassword, createSession, destroySession, uid, publicMember } from '@/lib/auth';
+import {
+  COOKIE_NAME, hashPassword, verifyPassword, createSession, destroySession,
+  uid, publicMember, cookieOptions, isHttpsRequest,
+} from '@/lib/auth';
+import { getClientIp, checkRateLimit, resetRateLimit } from '@/lib/rateLimit';
+import { serverBasePath } from '@/lib/basePath';
 
 function normLogin(s) {
   return String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-export async function POST(request) {
+export async function GET() {
   const db = getDb();
+  const inviteRequired = (db.users || []).length > 0 && Boolean(String(db.settings?.inviteCode || '').trim());
+  return NextResponse.json({ inviteRequired }, { headers: { 'Cache-Control': 'no-store' } });
+}
+
+export async function POST(request) {
   let body;
   try {
     body = await request.json();
@@ -15,17 +25,38 @@ export async function POST(request) {
     return NextResponse.json({ error: 'Некорректный запрос' }, { status: 400 });
   }
 
+  const db = getDb();
   const action = body.action;
+  const ip = getClientIp(request);
 
   if (action === 'logout') {
     const token = request.cookies?.get(COOKIE_NAME)?.value;
     destroySession(db, token);
     const res = NextResponse.json({ ok: true });
-    res.cookies.set(COOKIE_NAME, '', { path: '/', maxAge: 0 });
+    res.cookies.set(COOKIE_NAME, '', cookieOptions(request, 0));
+    if (serverBasePath()) {
+      res.cookies.set(COOKIE_NAME, '', { httpOnly: true, sameSite: 'lax', secure: isHttpsRequest(request), path: '/', maxAge: 0 });
+    }
     return res;
   }
 
   if (action === 'register') {
+    const rl = checkRateLimit(`reg:${ip}`, { windowMs: 15 * 60_000, max: 10 });
+    if (!rl.ok) {
+      return NextResponse.json(
+        { error: `Слишком много попыток регистрации. Повторите через ${rl.retryAfterSec} сек.` },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
+      );
+    }
+
+    const expectedInvite = String(db.settings?.inviteCode || '').trim();
+    if (expectedInvite && (db.users || []).length > 0) {
+      const provided = String(body.inviteCode || '').trim();
+      if (provided !== expectedInvite) {
+        return NextResponse.json({ error: 'Неверный или отсутствующий инвайт-код' }, { status: 403 });
+      }
+    }
+
     const login = normLogin(body.login || body.nick || body.name);
     const password = String(body.password || '');
     const staticId = String(body.staticId || '').trim();
@@ -45,6 +76,7 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Такой ник уже занят' }, { status: 409 });
     }
 
+    const now = Date.now();
     const user = {
       id: uid(),
       login,
@@ -57,13 +89,14 @@ export async function POST(request) {
       department: 'АУВД',
       characterName: '',
       avatarData: '',
-      createdAt: Date.now(),
+      createdAt: now,
+      lastActiveAt: now,
     };
     db.users.push(user);
     saveDb(db);
     const token = createSession(db, user.id);
     const res = NextResponse.json({ ok: true, message: 'Аккаунт создан', member: publicMember(user) }, { status: 201 });
-    res.cookies.set(COOKIE_NAME, token, { httpOnly: true, sameSite: 'lax', path: '/', maxAge: 60 * 60 * 24 * 14 });
+    res.cookies.set(COOKIE_NAME, token, cookieOptions(request));
     return res;
   }
 
@@ -71,13 +104,32 @@ export async function POST(request) {
     const login = normLogin(body.login || body.nick || body.email || body.name);
     const password = String(body.password || '');
 
+    const rlIp = checkRateLimit(`login:${ip}`, { windowMs: 15 * 60_000, max: 30 });
+    if (!rlIp.ok) {
+      return NextResponse.json(
+        { error: `Слишком много попыток входа. Повторите через ${rlIp.retryAfterSec} сек.` },
+        { status: 429, headers: { 'Retry-After': String(rlIp.retryAfterSec) } }
+      );
+    }
+    const rlAcct = checkRateLimit(`login:${ip}:${login}`, { windowMs: 15 * 60_000, max: 10 });
+    if (!rlAcct.ok) {
+      return NextResponse.json(
+        { error: `Слишком много неудачных попыток для этого аккаунта. Повторите через ${rlAcct.retryAfterSec} сек.` },
+        { status: 429, headers: { 'Retry-After': String(rlAcct.retryAfterSec) } }
+      );
+    }
+
     const user = (db.users || []).find(u => normLogin(u.login || u.email) === login);
     if (!user || !verifyPassword(password, user.passwordHash)) {
       return NextResponse.json({ error: 'Неверный ник или пароль' }, { status: 401 });
     }
+
+    resetRateLimit(`login:${ip}:${login}`);
+    user.lastActiveAt = Date.now();
+    saveDb(db);
     const token = createSession(db, user.id);
     const res = NextResponse.json({ ok: true, message: 'Выполнен вход', member: publicMember(user) });
-    res.cookies.set(COOKIE_NAME, token, { httpOnly: true, sameSite: 'lax', path: '/', maxAge: 60 * 60 * 24 * 14 });
+    res.cookies.set(COOKIE_NAME, token, cookieOptions(request));
     return res;
   }
 

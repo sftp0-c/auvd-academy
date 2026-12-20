@@ -4,6 +4,8 @@ import { getSessionUser, uid } from '@/lib/auth';
 
 const ATTEMPT_LIMIT = 3;
 const RETRY_DELAY = 60 * 60 * 1000;
+const SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const TRAIN_TTL_MS = 2 * 60 * 60 * 1000;
 
 function stateKey(userId, examId) {
   return `${userId}:${examId}`;
@@ -12,7 +14,10 @@ function stateKey(userId, examId) {
 function getState(db, userId, examId) {
   db.examState = db.examState || {};
   const key = stateKey(userId, examId);
-  if (!db.examState[key]) db.examState[key] = { attempts: 0, nextAt: 0, passed: false, lastAt: 0 };
+  if (!db.examState[key]) {
+    db.examState[key] = { attempts: 0, extraAttempts: 0, nextAt: 0, passed: false, lastAt: 0 };
+  }
+  if (typeof db.examState[key].extraAttempts !== 'number') db.examState[key].extraAttempts = 0;
   return db.examState[key];
 }
 
@@ -25,7 +30,6 @@ function shuffle(arr) {
   return a;
 }
 
-/** Создаёт персональную версию экзамена: вопросы и варианты в случайном порядке. */
 function makeAttempt(db, userId, exam) {
   const qOrder = shuffle(exam.questions.map(q => q.id));
   const optionMaps = {};
@@ -35,14 +39,31 @@ function makeAttempt(db, userId, exam) {
     optionMaps[q.id] = idx;
     answerKey[q.id] = idx.indexOf(q.answer);
   }
-  const session = { qOrder, optionMaps, answerKey, createdAt: Date.now() };
+  const session = { id: uid(), qOrder, optionMaps, answerKey, createdAt: Date.now() };
   db.attemptSessions = db.attemptSessions || {};
-  db.attemptSessions[`${userId}:${exam.spec.id}`] = session;
+  db.attemptSessions[stateKey(userId, exam.spec.id)] = session;
   return session;
 }
 
-function getAttemptSession(db, userId, examId) {
-  return (db.attemptSessions || {})[`${userId}:${examId}`] || null;
+function getValidAttemptSession(db, userId, exam, now) {
+  const session = (db.attemptSessions || {})[stateKey(userId, exam.spec.id)];
+  if (!session) return null;
+  const timeLimitMin = Number(exam.spec.timeLimitMin) || 0;
+  const maxAge = timeLimitMin > 0 ? timeLimitMin * 60_000 + 60_000 : SESSION_MAX_AGE_MS;
+  if (now - (session.createdAt || 0) > maxAge) return null;
+  const examIds = new Set(exam.questions.map(q => q.id));
+  if (!Array.isArray(session.qOrder) || session.qOrder.length !== examIds.size) return null;
+  for (const id of session.qOrder) {
+    if (!examIds.has(id)) return null;
+  }
+  return session;
+}
+
+function pruneTrainSessions(db, now) {
+  const map = (db.trainSessions = db.trainSessions || {});
+  const entries = Object.entries(map).filter(([, s]) => now - (s?.createdAt || 0) < TRAIN_TTL_MS);
+  entries.sort((a, b) => (b[1].createdAt || 0) - (a[1].createdAt || 0));
+  db.trainSessions = Object.fromEntries(entries.slice(0, 150));
 }
 
 export async function GET(request) {
@@ -58,30 +79,65 @@ export async function GET(request) {
   const exam = (db.exams || []).find(e => e.spec.id === examId);
   if (!exam) return NextResponse.json({ error: 'Экзамен не найден' }, { status: 404 });
 
-  const state = getState(db, user.id, examId);
   const now = Date.now();
-  const blocked = state.passed ? false : state.attempts >= ATTEMPT_LIMIT || (state.nextAt > now && !state.passed);
 
-  // Training mode: random subset, shuffled options, no answers sent to client
   if (mode === 'train') {
     const count = Math.min(Math.max(Number(request.nextUrl.searchParams.get('count')) || 10, 3), exam.questions.length);
     const picked = shuffle(exam.questions).slice(0, count);
-    const withAnswers = picked.map(q => {
+    const optionMaps = {};
+    const answerKey = {};
+    const questions = picked.map(q => {
       const idx = shuffle(q.options.map((_, i) => i));
-      return { id: q.id, text: q.text, options: idx.map(i => q.options[i]), answer: idx.indexOf(q.answer) };
+      optionMaps[q.id] = idx;
+      answerKey[q.id] = idx.indexOf(q.answer);
+      return { id: q.id, text: q.text, options: idx.map(i => q.options[i]) };
     });
+    pruneTrainSessions(db, now);
+    const trainId = uid();
+    db.trainSessions[trainId] = {
+      userId: user.id,
+      examId,
+      optionMaps,
+      answerKey,
+      questionIds: picked.map(q => q.id),
+      createdAt: now,
+    };
+    saveDb(db);
     return NextResponse.json({
       spec: exam.spec,
       mode: 'train',
-      questions: withAnswers.map(q => ({ id: q.id, text: q.text, options: q.options })),
-      answerKey: Object.fromEntries(withAnswers.map(q => [q.id, q.answer])),
+      trainId,
+      questions,
       total: exam.questions.length,
     }, { headers: { 'Cache-Control': 'no-store' } });
   }
 
-  // Real exam: индивидуальная версия для пользователя (вопросы и варианты перемешаны)
-  const session = makeAttempt(db, user.id, exam);
-  saveDb(db);
+  const state = getState(db, user.id, examId);
+  const attemptLimit = ATTEMPT_LIMIT + (Number(state.extraAttempts) || 0);
+  const blocked = state.passed ? false : (state.attempts >= attemptLimit || state.nextAt > now);
+  const attemptsLeft = Math.max(0, attemptLimit - state.attempts);
+  const timeLimitMin = Number(exam.spec.timeLimitMin) || 0;
+
+  if (blocked) {
+    return NextResponse.json({
+      spec: exam.spec,
+      questions: [],
+      attempts: state.attempts,
+      attemptLimit,
+      nextAt: state.nextAt,
+      blocked: true,
+      passed: state.passed,
+      attemptsLeft,
+      timeLimitMin,
+      serverNow: now,
+    }, { headers: { 'Cache-Control': 'no-store' } });
+  }
+
+  let session = getValidAttemptSession(db, user.id, exam, now);
+  if (!session) {
+    session = makeAttempt(db, user.id, exam);
+    saveDb(db);
+  }
 
   const byId = Object.fromEntries(exam.questions.map(q => [q.id, q]));
   const questions = session.qOrder
@@ -90,28 +146,27 @@ export async function GET(request) {
     .map(q => ({
       id: q.id,
       text: q.text,
-      options: session.optionMaps[q.id].map(i => q.options[i]),
+      options: (session.optionMaps[q.id] || q.options.map((_, i) => i)).map(i => q.options[i]),
     }));
 
   return NextResponse.json({
     spec: exam.spec,
     questions,
     attempts: state.attempts,
+    attemptLimit,
     nextAt: state.nextAt,
-    blocked: blocked || state.passed ? false : blocked,
+    blocked: false,
     passed: state.passed,
-    attemptsLeft: Math.max(0, ATTEMPT_LIMIT - state.attempts),
+    attemptsLeft,
+    timeLimitMin,
+    attemptId: session.id || String(session.createdAt),
+    attemptCreatedAt: session.createdAt,
+    expiresAt: timeLimitMin > 0 ? session.createdAt + timeLimitMin * 60_000 : 0,
+    serverNow: now,
   }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function POST(request) {
-  const db = getDb();
-  const user = getSessionUser(db, request);
-  if (!user) return NextResponse.json({ error: 'Войдите в личный кабинет' }, { status: 401 });
-  if (!user.characterName || !user.staticId) {
-    return NextResponse.json({ error: 'Сначала заполните профиль персонажа' }, { status: 400 });
-  }
-
   let body;
   try {
     body = await request.json();
@@ -119,56 +174,95 @@ export async function POST(request) {
     return NextResponse.json({ error: 'Некорректный запрос' }, { status: 400 });
   }
 
+  const db = getDb();
+  const user = getSessionUser(db, request);
+  if (!user) return NextResponse.json({ error: 'Войдите в личный кабинет' }, { status: 401 });
+  if (!user.characterName || !user.staticId) {
+    return NextResponse.json({ error: 'Сначала заполните профиль персонажа' }, { status: 400 });
+  }
+
   const exam = (db.exams || []).find(e => e.spec.id === body.examId);
   if (!exam) return NextResponse.json({ error: 'Экзамен не найден' }, { status: 404 });
 
-  /* ---------- TRAINING ---------- */
+  const now = Date.now();
+
   if (body.mode === 'train') {
+    const trainId = String(body.trainId || '');
+    const tSession = trainId && db.trainSessions ? db.trainSessions[trainId] : null;
+    if (!tSession || tSession.userId !== user.id || tSession.examId !== body.examId) {
+      return NextResponse.json({ error: 'Сессия тренировки устарела. Начните заново.' }, { status: 409 });
+    }
     const answers = body.answers || {};
-    const answerKey = body.answerKey || {};
+    const byId = Object.fromEntries(exam.questions.map(q => [q.id, q]));
     const mistakes = [];
     const review = [];
     let score = 0;
-    for (const q of exam.questions) {
-      if (!(q.id in answers)) continue;
-      const given = Number(answers[q.id]);
-      const correct = q.id in answerKey ? Number(answerKey[q.id]) : q.answer;
-      const ok = given === correct;
+    for (const qid of tSession.questionIds || Object.keys(tSession.answerKey || {})) {
+      const q = byId[qid];
+      if (!q) continue;
+      const optMap = tSession.optionMaps?.[qid] || q.options.map((_, i) => i);
+      const rendered = optMap.map(i => q.options[i]);
+      const correctIdx = Number(tSession.answerKey[qid]);
+      const hasGiven = qid in answers && answers[qid] !== null && answers[qid] !== undefined;
+      const givenIdx = hasGiven ? Number(answers[qid]) : -1;
+      const ok = Number.isInteger(givenIdx) && givenIdx === correctIdx;
+      const givenText = Number.isInteger(givenIdx) && rendered[givenIdx] !== undefined ? rendered[givenIdx] : 'Не выбран';
+      const correctText = rendered[correctIdx] ?? '';
       if (ok) score += 1;
-      else mistakes.push({ questionId: q.id, explanation: q.explanation || '' });
-      review.push({ questionId: q.id, question: q.text, correct: ok, explanation: q.explanation || '' });
+      else mistakes.push({ questionId: q.id, question: q.text, givenText, correctText, explanation: q.explanation || '' });
+      review.push({ questionId: q.id, question: q.text, correct: ok, givenText, correctText, explanation: q.explanation || '' });
     }
-    const total = review.length;
-    return NextResponse.json({ ok: true, mode: 'train', score, total, mistakes, review });
+    delete db.trainSessions[trainId];
+    saveDb(db);
+    return NextResponse.json({ ok: true, mode: 'train', score, total: review.length, mistakes, review });
   }
 
-  /* ---------- REAL EXAM ---------- */
   const state = getState(db, user.id, body.examId);
-  const now = Date.now();
+  const attemptLimit = ATTEMPT_LIMIT + (Number(state.extraAttempts) || 0);
 
   if (state.passed) {
     return NextResponse.json({ error: 'Экзамен уже сдан' }, { status: 409 });
   }
-  if (state.attempts >= ATTEMPT_LIMIT) {
-    return NextResponse.json({ error: 'Лимит трёх попыток исчерпан. За дополнительным допуском обратитесь к руководству.' }, { status: 403 });
+  if (state.attempts >= attemptLimit) {
+    return NextResponse.json({ error: `Лимит попыток (${attemptLimit}) исчерпан. За дополнительным допуском обратитесь к руководству.` }, { status: 403 });
   }
   if (state.nextAt > now) {
     return NextResponse.json({ error: `Следующая попытка не раньше ${new Date(state.nextAt).toLocaleString('ru-RU')}` }, { status: 429 });
   }
 
   const answers = body.answers || {};
+  const session = (db.attemptSessions || {})[stateKey(user.id, body.examId)] || null;
+  const timeLimitMin = Number(exam.spec.timeLimitMin) || 0;
+  const durationSec = session ? Math.max(0, Math.round((now - (session.createdAt || now)) / 1000)) : 0;
+  const timedOut = Boolean(body.timedOut || (session && timeLimitMin > 0 && durationSec > timeLimitMin * 60 + 30));
+
   const mistakes = [];
   let score = 0;
-  const session = getAttemptSession(db, user.id, body.examId);
+  db.questionStats = db.questionStats || {};
 
   for (const q of exam.questions) {
-    const given = Number(answers[q.id]);
-    // Если у пользователя была персональная версия — правильный ответ берём из неё
-    const correct = session && q.id in (session.answerKey || {}) ? Number(session.answerKey[q.id]) : q.answer;
-    if (Number.isInteger(given) && given === correct) {
+    const optMap = session?.optionMaps?.[q.id] || q.options.map((_, i) => i);
+    const rendered = optMap.map(i => q.options[i]);
+    const correctIdx = session && q.id in (session.answerKey || {}) ? Number(session.answerKey[q.id]) : q.answer;
+    const hasGiven = q.id in answers && answers[q.id] !== null && answers[q.id] !== undefined;
+    const givenIdx = hasGiven ? Number(answers[q.id]) : -1;
+    const ok = Number.isInteger(givenIdx) && givenIdx === correctIdx;
+
+    const st = (db.questionStats[q.id] = db.questionStats[q.id] || { examId: exam.spec.id, asked: 0, wrong: 0 });
+    st.examId = exam.spec.id;
+    st.asked += 1;
+    if (!ok) st.wrong += 1;
+
+    if (ok) {
       score += 1;
     } else {
-      mistakes.push({ questionId: q.id, explanation: q.explanation || '' });
+      mistakes.push({
+        questionId: q.id,
+        question: q.text,
+        givenText: Number.isInteger(givenIdx) && rendered[givenIdx] !== undefined ? rendered[givenIdx] : 'Не выбран',
+        correctText: rendered[correctIdx] ?? '',
+        explanation: q.explanation || '',
+      });
     }
   }
 
@@ -182,28 +276,33 @@ export async function POST(request) {
     state.passed = true;
     state.nextAt = 0;
   } else {
-    state.nextAt = state.attempts >= ATTEMPT_LIMIT ? 0 : now + RETRY_DELAY;
+    state.nextAt = state.attempts >= attemptLimit ? 0 : now + RETRY_DELAY;
   }
 
-  // Новая попытка = новая перемешанная версия
-  if (db.attemptSessions) delete db.attemptSessions[`${user.id}:${body.examId}`];
+  if (db.attemptSessions) delete db.attemptSessions[stateKey(user.id, body.examId)];
 
   db.results.push({
     id: uid(),
     memberId: user.id,
+    examId: exam.spec.id,
     examTitle: exam.spec.title,
     score,
     maxScore,
     status: passed ? 'passed' : 'failed',
     source: 'academy-exam',
+    durationSec,
+    timedOut,
     createdAt: now,
   });
   db.notifications = db.notifications || [];
   db.notifications.push({
-    id: uid(), userId: user.id,
+    id: uid(),
+    userId: user.id,
     title: passed ? 'Экзамен сдан' : 'Экзамен не сдан',
-    text: `${exam.spec.title}: ${score}/${maxScore}. ${passed ? 'Зачёт.' : `Порог ${minScore}. Попытка ${state.attempts} из ${ATTEMPT_LIMIT}.`}`,
-    link: '', read: false, createdAt: now,
+    text: `${exam.spec.title}: ${score}/${maxScore}. ${passed ? 'Зачёт.' : `Порог ${minScore}. Попытка ${state.attempts} из ${attemptLimit}.`}`,
+    link: '',
+    read: false,
+    createdAt: now,
   });
   if (db.notifications.length > 1000) db.notifications = db.notifications.slice(-1000);
   saveDb(db);
@@ -215,7 +314,10 @@ export async function POST(request) {
     passed,
     minScore,
     mistakes,
+    durationSec,
+    timedOut,
     attempts: state.attempts,
-    attemptsLeft: Math.max(0, ATTEMPT_LIMIT - state.attempts),
+    attemptLimit,
+    attemptsLeft: Math.max(0, attemptLimit - state.attempts),
   });
 }

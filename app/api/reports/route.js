@@ -3,6 +3,7 @@ import { getDb, saveDb } from '@/lib/store';
 import { getSessionUser, uid } from '@/lib/auth';
 import { can } from '@/lib/permissions';
 import { audit, notify } from '@/lib/audit';
+import { deleteOrphanUploads } from '@/lib/uploads';
 
 function ok(message = 'Сохранено') { return NextResponse.json({ ok: true, message }); }
 function err(error, status = 400) { return NextResponse.json({ error }, { status }); }
@@ -65,7 +66,9 @@ export async function POST(request) {
       const existing = (db.reports || []).find(r => r.id === body.id);
       if (!existing) return err('Отчёт не найден', 404);
       if (!canEdit && existing.createdBy !== user.id) return err('Можно редактировать только свои отчёты', 403);
+      const prevMedia = Array.isArray(existing.media) ? [...existing.media] : [];
       Object.assign(existing, data, { updatedAt: Date.now() });
+      deleteOrphanUploads(db, prevMedia);
       audit(db, user, 'report:edit', conducted);
     } else {
       db.reports = db.reports || [];
@@ -90,6 +93,7 @@ export async function POST(request) {
     const rep = db.reports[idx];
     if (!canDelete && rep.createdBy !== user.id) return err('Можно удалять только свои отчёты', 403);
     db.reports.splice(idx, 1);
+    deleteOrphanUploads(db, rep.media);
     audit(db, user, 'report:delete', rep.conducted);
     saveDb(db);
     return ok('Отчёт удалён');

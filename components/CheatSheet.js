@@ -1,5 +1,7 @@
 'use client';
 
+import { apiFetch } from '@/lib/basePath';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookMarked, Star, Plus, Minus, X, Search, ChevronLeft, ChevronRight,
@@ -151,7 +153,7 @@ export default function CheatSheet() {
 
   // initial load
   useEffect(() => {
-    fetch('/api/cheatsheet', { cache: 'no-store' })
+    apiFetch('/api/cheatsheet', { cache: 'no-store' })
       .then(r => r.json())
       .then(j => {
         if (j.meta) setMeta(j.meta);
@@ -192,7 +194,7 @@ export default function CheatSheet() {
     setSearching(true);
     const t = setTimeout(async () => {
       try {
-        const r = await fetch(`/api/cheatsheet?q=${encodeURIComponent(query)}`, { cache: 'no-store' });
+        const r = await apiFetch(`/api/cheatsheet?q=${encodeURIComponent(query)}`, { cache: 'no-store' });
         const j = await r.json();
         setHits(j.results || []);
       } catch {
@@ -219,7 +221,7 @@ export default function CheatSheet() {
   const loadDoc = useCallback(async key => {
     setDocLoading(true);
     try {
-      const r = await fetch(`/api/cheatsheet?doc=${encodeURIComponent(key)}`, { cache: 'no-store' });
+      const r = await apiFetch(`/api/cheatsheet?doc=${encodeURIComponent(key)}`, { cache: 'no-store' });
       const j = await r.json();
       if (r.ok) setDocData(j);
     } catch {} finally {
@@ -252,7 +254,7 @@ export default function CheatSheet() {
   const openEntry = async id => {
     setArticleLoading(true);
     try {
-      const r = await fetch(`/api/cheatsheet?id=${encodeURIComponent(id)}`, { cache: 'no-store' });
+      const r = await apiFetch(`/api/cheatsheet?id=${encodeURIComponent(id)}`, { cache: 'no-store' });
       const j = await r.json();
       if (r.ok && j.entry) {
         setHist(h => [...h, { view, q }]);

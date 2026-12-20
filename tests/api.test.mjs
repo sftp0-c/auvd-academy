@@ -48,14 +48,19 @@ await test('профиль персонажа сохраняется', async () 
   assert.equal(r.status, 200);
 });
 
-await test('вопросы экзамена перемешиваются', async () => {
+await test('вопросы экзамена сохраняются при F5 и перемешиваются между пользователями', async () => {
   const a = await call('GET', '/api/exams?id=exam-start', null, cookie);
   const b = await call('GET', '/api/exams?id=exam-start', null, cookie);
   assert.equal(a.status, 200);
   assert.equal(a.json.questions.length, 30);
   const orderA = a.json.questions.map(q => q.id).join(',');
   const orderB = b.json.questions.map(q => q.id).join(',');
-  assert.notEqual(orderA, orderB, 'порядок вопросов должен отличаться');
+  assert.equal(orderA, orderB, 'активная попытка должна сохраняться при обновлении');
+  const nick2 = 'ci2' + Date.now();
+  const r2 = await call('POST', '/api/auth', { action: 'register', login: nick2, staticId: '234-567', password: 'secret123' });
+  await call('POST', '/api/portal', { action: 'member:profile', characterName: 'Пётр Тестов', staticId: '234-567', avatarData: '' }, r2.cookie);
+  const c = await call('GET', '/api/exams?id=exam-start', null, r2.cookie);
+  assert.notEqual(orderA, c.json.questions.map(q => q.id).join(','), 'порядок вопросов должен отличаться у разных пользователей');
 });
 
 await test('запрос лекции создаётся курсантом', async () => {

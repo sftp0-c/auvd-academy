@@ -4,6 +4,7 @@ import { getSessionUser, publicMember, uid } from '@/lib/auth';
 import { isStaff, isAdmin } from '@/lib/access';
 import { can } from '@/lib/permissions';
 import { audit, notify } from '@/lib/audit';
+import { deleteOrphanUploads } from '@/lib/uploads';
 import {
   getRanks, computeProgress, nextRank, journalSummary, activityMeta, DEFAULT_RANKS,
 } from '@/lib/ranks';
@@ -53,7 +54,7 @@ function buildRanksPayload(db, user) {
       staff,
       canJournal: staff || can(user?.role, 'reports:create', db) || user?.role === 'admin',
     },
-    journal: all.map(e => entryView(ranks, e)),
+    journal: (staff ? all : my).map(e => entryView(ranks, e)),
     members: staff ? (db.users || []).map(publicMember) : [],
     promotions: staff ? (db.promotions || []).slice(-100).reverse() : [],
     canEditAll: isAdmin(user?.role) || can(user?.role, 'reports:edit', db),
@@ -118,7 +119,9 @@ export async function POST(request) {
       const existing = (db.rankEntries || []).find(e => e.id === body.id);
       if (!existing) return err('Запись не найдена', 404);
       if (!canEdit && existing.createdBy !== user.id) return err('Можно редактировать только свои записи', 403);
+      const prevMedia = Array.isArray(existing.media) ? [...existing.media] : [];
       Object.assign(existing, data, { updatedAt: Date.now() });
+      deleteOrphanUploads(db, prevMedia);
       audit(db, user, 'rank:edit', activityTitle);
       saveDb(db);
       return ok('Запись обновлена');
@@ -148,6 +151,7 @@ export async function POST(request) {
     const canEdit = admin || can(role, 'reports:edit', db);
     if (!canEdit && e.createdBy !== user.id) return err('Можно удалять только свои записи', 403);
     db.rankEntries.splice(idx, 1);
+    deleteOrphanUploads(db, e.media);
     audit(db, user, 'rank:delete', e.activityTitle);
     saveDb(db);
     return ok('Запись удалена');

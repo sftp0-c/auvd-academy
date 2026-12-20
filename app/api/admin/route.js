@@ -209,15 +209,17 @@ export async function POST(request) {
     const title = str(body.title, 200).trim();
     if (!title) return err('Укажите название экзамена');
     const minScore = Math.max(0, Number(body.minScore) || 0);
+    const timeLimitMin = Math.max(0, Math.min(240, Math.round(Number(body.timeLimitMin) || 0)));
     if (body.id) {
       const ex = db.exams.find(e => e.spec.id === body.id);
       if (!ex) return err('Экзамен не найден', 404);
       ex.spec.title = title;
       ex.spec.minScore = minScore;
+      ex.spec.timeLimitMin = timeLimitMin;
       audit(db, user, 'exam:edit', title);
     } else {
       const id = 'exam-' + uid().slice(0, 8);
-      db.exams.push({ spec: { id, title, maxScore: 0, minScore }, questions: [] });
+      db.exams.push({ spec: { id, title, maxScore: 0, minScore, timeLimitMin }, questions: [] });
       audit(db, user, 'exam:create', title);
     }
     saveDb(db);
@@ -309,6 +311,10 @@ export async function POST(request) {
       db.glossary.push({ id: uid(), q, a });
       audit(db, user, 'glossary:create', q);
     }
+    if (body.fromUnansweredId && Array.isArray(db.atlasLog)) {
+      const target = db.atlasLog.find(x => x.id === body.fromUnansweredId);
+      if (target) { target.resolved = true; target.unanswered = false; }
+    }
     saveDb(db);
     return ok('Термин сохранён');
   }
@@ -321,6 +327,16 @@ export async function POST(request) {
     audit(db, user, 'glossary:delete', g.q);
     saveDb(db);
     return ok('Термин удалён');
+  }
+
+  if (action === 'atlas:dismiss') {
+    if (!can(role, 'glossary:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    const target = (db.atlasLog || []).find(x => x.id === body.id);
+    if (!target) return err('Запись не найдена', 404);
+    target.resolved = true;
+    target.unanswered = false;
+    saveDb(db);
+    return ok('Вопрос скрыт');
   }
 
   /* ================= BROADCAST ================= */
@@ -347,6 +363,9 @@ export async function POST(request) {
     if (Array.isArray(body.courses)) {
       s.courses = body.courses.map(c => str(c, 200).trim()).filter(Boolean).slice(0, 30);
       if (!s.courses.length) s.courses = DEFAULT_SETTINGS.courses;
+    }
+    if ('inviteCode' in body && role === 'admin') {
+      s.inviteCode = str(body.inviteCode, 64).trim();
     }
     db.settings = s;
     audit(db, user, 'settings:save', 'Настройки сайта');
@@ -416,7 +435,25 @@ export async function GET(request) {
       byExam[r.examTitle].best = Math.max(byExam[r.examTitle].best, pct);
       byExam[r.examTitle].scores.push(pct);
     }
-    const atlasUnanswered = (db.atlasLog || []).filter(a => a.unanswered).slice(-30).reverse();
+    const atlasUnanswered = (db.atlasLog || []).filter(a => a.unanswered && !a.resolved).slice(-30).reverse();
+    const qStats = db.questionStats || {};
+    const hardQuestions = [];
+    for (const ex of db.exams || []) {
+      for (const q of ex.questions || []) {
+        const st = qStats[q.id];
+        if (!st || !st.asked) continue;
+        hardQuestions.push({
+          examId: ex.spec.id,
+          examTitle: ex.spec.title,
+          questionId: q.id,
+          text: q.text,
+          asked: st.asked,
+          wrong: st.wrong || 0,
+          wrongPct: Math.round(((st.wrong || 0) / st.asked) * 100),
+        });
+      }
+    }
+    hardQuestions.sort((a, b) => b.wrongPct - a.wrongPct || b.wrong - a.wrong);
     return NextResponse.json({
       counts: {
         users: users.length,
@@ -430,6 +467,7 @@ export async function GET(request) {
       byExam,
       recentResults: results.slice(-20).reverse(),
       atlasUnanswered,
+      hardQuestions: hardQuestions.slice(0, 15),
     });
   }
 

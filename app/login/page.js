@@ -1,34 +1,44 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, LockKeyhole, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, KeyRound, LockKeyhole, ShieldCheck } from 'lucide-react';
+import { apiFetch, withBase } from '@/lib/basePath';
 
 export default function LoginPage() {
   const [isRegister, setIsRegister] = useState(false);
   const [login, setLogin] = useState('');
   const [staticId, setStaticId] = useState('');
   const [password, setPassword] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
+  const [inviteRequired, setInviteRequired] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    apiFetch('/api/auth', { cache: 'no-store' })
+      .then(r => r.json())
+      .then(j => { if (j && typeof j.inviteRequired === 'boolean') setInviteRequired(j.inviteRequired); })
+      .catch(() => {});
+  }, []);
 
   const submit = async e => {
     e.preventDefault();
     setLoading(true);
     setError('');
     try {
-      const res = await fetch('/api/auth', {
+      const res = await apiFetch('/api/auth', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
           isRegister
-            ? { action: 'register', login, staticId, password }
+            ? { action: 'register', login, staticId, password, inviteCode }
             : { action: 'login', login, password }
         ),
       });
       const j = await res.json();
       if (!res.ok) throw new Error(j.error || 'Ошибка входа');
-      window.location.replace('/');
+      window.location.replace(withBase('/'));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка соединения');
       setLoading(false);
@@ -77,6 +87,18 @@ export default function LoginPage() {
                 placeholder={isRegister ? 'Не менее 6 символов' : 'Ваш пароль'}
               />
             </label>
+            {isRegister && inviteRequired && (
+              <label className="field">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <KeyRound size={13} /> Инвайт-код
+                </span>
+                <input
+                  required maxLength={64} autoComplete="off"
+                  value={inviteCode} onChange={e => setInviteCode(e.target.value)}
+                  placeholder="Запросите код у инструктора"
+                />
+              </label>
+            )}
 
             {error && <div className="auth-error" role="alert">{error}</div>}
 

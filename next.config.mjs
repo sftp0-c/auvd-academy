@@ -1,8 +1,9 @@
 /** @type {import('next').NextConfig} */
+const basePath = (process.env.NEXT_PUBLIC_BASE_PATH || '').trim().replace(/\/+$/, '');
+
 const nextConfig = {
+  ...(basePath ? { basePath } : {}),
   images: { unoptimized: true },
-  // Самодостаточная сборка: .next/standalone/server.js + минимум node_modules.
-  // Используется в Docker и при ручном деплое на VPS.
   output: 'standalone',
   poweredByHeader: false,
 };

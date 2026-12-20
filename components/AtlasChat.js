@@ -1,5 +1,7 @@
 'use client';
 
+import { apiFetch } from '@/lib/basePath';
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BrainCircuit, Send, Sparkles, BookOpen, Copy, Check, Trash2, ChevronRight,
@@ -25,7 +27,7 @@ function loadHistory() {
   } catch { return []; }
 }
 
-export default function AtlasChat({ member, onOpenKb, prefill, onConsumePrefill }) {
+export default function AtlasChat({ member, onOpenKb, onOpenCheat, prefill, onConsumePrefill }) {
   const [q, setQ] = useState('');
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -36,7 +38,7 @@ export default function AtlasChat({ member, onOpenKb, prefill, onConsumePrefill 
 
   useEffect(() => {
     setMessages(loadHistory());
-    fetch('/api/kb', { cache: 'no-store' })
+    apiFetch('/api/kb', { cache: 'no-store' })
       .then(r => r.json())
       .then(j => {
         const docs = j.documents || [];
@@ -71,7 +73,7 @@ export default function AtlasChat({ member, onOpenKb, prefill, onConsumePrefill 
     setLoading(true);
     setMessages(prev => [...prev, { role: 'user', text: question }]);
     try {
-      const res = await fetch('/api/atlas', {
+      const res = await apiFetch('/api/atlas', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ question }),
@@ -157,12 +159,18 @@ export default function AtlasChat({ member, onOpenKb, prefill, onConsumePrefill 
                   {m.sources.map((s, si) => (
                     <div className="atlas-source" key={si}>
                       <div className="atlas-source-top">
-                        {s.clause ? <span className="atlas-source-num">п. {s.clause}</span> : <BookOpen size={13} />}
+                        {s.clause ? <span className="atlas-source-num">п. {s.clause}</span> : s.kind === 'cheatsheet' ? <span className="atlas-source-num">{s.doc || 'НПА'}</span> : <BookOpen size={13} />}
                         <span className="atlas-source-doc">{s.title}</span>
                         {s.chapter && <span className="atlas-source-chapter">{s.chapter}</span>}
+                        {s.penalty && <span className="atlas-source-chapter">{s.penalty}</span>}
                         {s.slug && onOpenKb && (
                           <button className="mini-link" onClick={() => onOpenKb(s.slug, s.clause)}>
                             Открыть <ChevronRight size={13} />
+                          </button>
+                        )}
+                        {s.kind === 'cheatsheet' && onOpenCheat && (
+                          <button className="mini-link" onClick={onOpenCheat}>
+                            Шпаргалка <ChevronRight size={13} />
                           </button>
                         )}
                         {s.url && (

@@ -1,5 +1,7 @@
 'use client';
 
+import { apiFetch } from '@/lib/basePath';
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FileText, Plus, Trash2, X, Check, Upload, Image as ImageIcon, Video,
@@ -34,7 +36,7 @@ export default function LectureReports({ member, isStaff }) {
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch('/api/reports', { cache: 'no-store' });
+      const res = await apiFetch('/api/reports', { cache: 'no-store' });
       const j = await res.json();
       if (!res.ok) throw new Error(j.error || 'Ошибка загрузки');
       setReports(j.reports || []);
@@ -52,7 +54,7 @@ export default function LectureReports({ member, isStaff }) {
   useEffect(() => { load(); }, [load]);
 
   const post = async (action, payload) => {
-    const res = await fetch('/api/reports', {
+    const res = await apiFetch('/api/reports', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action, ...payload }),
     });
@@ -294,7 +296,7 @@ function ReportForm({ editing, onChange, onClose, onSaved, busy, setBusy }) {
         const fd = new FormData();
         fd.append('file', file);
         fd.append('kind', isVideo ? 'video' : 'image');
-        const res = await fetch('/api/upload', { method: 'POST', body: fd });
+        const res = await apiFetch('/api/upload', { method: 'POST', body: fd });
         const j = await res.json();
         if (!res.ok) throw new Error(j.error || 'Ошибка загрузки');
         added.push({ url: j.url, kind: j.kind, name: j.name || file.name, size: j.size || file.size });
@@ -319,7 +321,7 @@ function ReportForm({ editing, onChange, onClose, onSaved, busy, setBusy }) {
     if (!date) return setFormError('Поле 4: укажите дату');
     setBusy(true);
     try {
-      const res = await fetch('/api/reports', {
+      const res = await apiFetch('/api/reports', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'report:save',
