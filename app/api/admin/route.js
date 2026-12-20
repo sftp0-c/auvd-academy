@@ -1,0 +1,422 @@
+import { NextResponse } from 'next/server';
+import { getDb, saveDb, DEFAULT_SETTINGS, DEFAULT_CRITERIA } from '@/lib/store';
+import { getSessionUser, uid } from '@/lib/auth';
+import { can } from '@/lib/permissions';
+import { audit, notify } from '@/lib/audit';
+
+const ok = (message = 'Сохранено') => NextResponse.json({ ok: true, message });
+const err = (error, status = 400) => NextResponse.json({ error }, { status });
+
+function str(v, max = 20000) {
+  return String(v ?? '').slice(0, max);
+}
+
+export async function POST(request) {
+  const db = getDb();
+  const user = getSessionUser(db, request);
+  if (!user) return err('Войдите в личный кабинет', 401);
+  const role = user.role;
+
+  let body;
+  try { body = await request.json(); } catch { return err('Некорректный запрос'); }
+  const action = body.action;
+
+  /* ================= NEWS ================= */
+  if (action === 'news:save') {
+    if (!can(role, 'news:edit', db) && !can(role, 'content:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    const title = str(body.title, 200).trim();
+    if (!title) return err('Укажите заголовок новости');
+    const data = {
+      type: 'news',
+      title,
+      description: str(body.description, 500).trim(),
+      body: str(body.body, 20000),
+      url: str(body.url, 500).trim(),
+      access: ['public', 'cadet', 'instructor', 'leadership', 'admin'].includes(body.access) ? body.access : 'public',
+      pinned: !!body.pinned,
+      published: body.published !== false,
+      cover: str(body.cover, 500),
+    };
+    if (body.id) {
+      const item = db.content.find(c => c.id === body.id);
+      if (!item) return err('Новость не найдена', 404);
+      Object.assign(item, data, { updatedAt: Date.now() });
+      audit(db, user, 'news:edit', title, `id ${item.id}`);
+    } else {
+      db.content.push({ id: uid(), ...data, createdBy: user.id, createdAt: Date.now(), updatedAt: Date.now() });
+      audit(db, user, 'news:create', title);
+    }
+    saveDb(db);
+    return ok(body.id ? 'Новость обновлена' : 'Новость опубликована');
+  }
+
+  if (action === 'news:delete') {
+    if (!can(role, 'news:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    const item = db.content.find(c => c.id === body.id);
+    if (!item) return err('Новость не найдена', 404);
+    const idx = db.content.indexOf(item);
+    db.content.splice(idx, 1);
+    db.trash = db.trash || [];
+    db.trash.push({ item, deletedAt: Date.now(), deletedBy: user.name });
+    audit(db, user, 'news:delete', item.title);
+    saveDb(db);
+    return ok('Новость удалена (можно восстановить)');
+  }
+
+  if (action === 'news:pin') {
+    if (!can(role, 'news:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    const item = db.content.find(c => c.id === body.id);
+    if (!item) return err('Новость не найдена', 404);
+    item.pinned = !!body.pinned;
+    item.updatedAt = Date.now();
+    saveDb(db);
+    return ok(item.pinned ? 'Новость закреплена' : 'Новость откреплена');
+  }
+
+  if (action === 'trash:restore') {
+    if (role !== 'admin') return err('Недостаточно прав', 403);
+    const idx = (db.trash || []).findIndex(t => t.item?.id === body.id);
+    if (idx < 0) return err('Запись не найдена', 404);
+    const { item } = db.trash[idx];
+    db.trash.splice(idx, 1);
+    db.content.push(item);
+    audit(db, user, 'trash:restore', item.title);
+    saveDb(db);
+    return ok('Восстановлено');
+  }
+
+  /* ================= CONTENT (lectures/materials) ================= */
+  if (action === 'content:save') {
+    if (!can(role, 'content:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    const title = str(body.title, 200).trim();
+    if (!title) return err('Укажите название');
+    const types = ['lecture', 'exam', 'news', 'guide', 'junior'];
+    const data = {
+      type: types.includes(body.type) ? body.type : 'lecture',
+      title,
+      description: str(body.description, 500).trim(),
+      body: str(body.body, 100000),
+      url: str(body.url, 500).trim(),
+      access: ['public', 'cadet', 'instructor', 'leadership', 'admin'].includes(body.access) ? body.access : 'cadet',
+      cover: str(body.cover, 500),
+      published: body.published !== false,
+      attachments: Array.isArray(body.attachments) ? body.attachments.slice(0, 20) : [],
+    };
+    if (body.id) {
+      const item = db.content.find(c => c.id === body.id);
+      if (!item) return err('Материал не найден', 404);
+      Object.assign(item, data, { updatedAt: Date.now() });
+      audit(db, user, 'content:edit', title);
+    } else {
+      db.content.push({ id: uid(), ...data, order: db.content.length, createdBy: user.id, createdAt: Date.now(), updatedAt: Date.now() });
+      audit(db, user, 'content:create', title);
+    }
+    saveDb(db);
+    return ok('Материал сохранён');
+  }
+
+  if (action === 'content:delete') {
+    if (role !== 'admin') return err('Недостаточно прав', 403);
+    const idx = db.content.findIndex(c => c.id === body.id);
+    if (idx < 0) return err('Материал не найден', 404);
+    const [item] = db.content.splice(idx, 1);
+    db.trash = db.trash || [];
+    db.trash.push({ item, deletedAt: Date.now(), deletedBy: user.name });
+    audit(db, user, 'content:delete', item.title);
+    saveDb(db);
+    return ok('Материал удалён (в корзине)');
+  }
+
+  if (action === 'content:restore') {
+    if (role !== 'admin') return err('Недостаточно прав', 403);
+    const item = db.content.find(c => c.id === body.id);
+    if (!item) return err('Материал не найден', 404);
+    item.type = item._hiddenType || 'lecture';
+    delete item._hiddenType;
+    item.updatedAt = Date.now();
+    audit(db, user, 'content:restore', item.title);
+    saveDb(db);
+    return ok('Материал восстановлен');
+  }
+
+  if (action === 'content:reorder') {
+    if (!can(role, 'content:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    const ids = Array.isArray(body.ids) ? body.ids : [];
+    ids.forEach((id, i) => {
+      const item = db.content.find(c => c.id === id);
+      if (item) item.order = i;
+    });
+    saveDb(db);
+    return ok('Порядок сохранён');
+  }
+
+  /* ================= INTERVIEW QUESTIONS & CRITERIA ================= */
+  if (action === 'question:save') {
+    if (!can(role, 'interviews:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    const text = str(body.text, 1000).trim();
+    if (!text) return err('Введите текст вопроса');
+    const category = str(body.category, 80).trim();
+    if (body.id) {
+      const q = db.interviewQuestions.find(x => x.id === body.id);
+      if (!q) return err('Вопрос не найден', 404);
+      q.text = text; q.category = category;
+      audit(db, user, 'question:edit', text.slice(0, 60));
+    } else {
+      db.interviewQuestions.push({ id: uid(), text, category });
+      audit(db, user, 'question:create', text.slice(0, 60));
+    }
+    saveDb(db);
+    return ok('Вопрос сохранён');
+  }
+
+  if (action === 'question:delete') {
+    if (!can(role, 'interviews:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    const idx = db.interviewQuestions.findIndex(x => x.id === body.id);
+    if (idx < 0) return err('Вопрос не найден', 404);
+    const [q] = db.interviewQuestions.splice(idx, 1);
+    audit(db, user, 'question:delete', q.text.slice(0, 60));
+    saveDb(db);
+    return ok('Вопрос удалён');
+  }
+
+  if (action === 'question:reorder') {
+    if (!can(role, 'interviews:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    const ids = Array.isArray(body.ids) ? body.ids : [];
+    const map = new Map(db.interviewQuestions.map(q => [q.id, q]));
+    db.interviewQuestions = ids.map(id => map.get(id)).filter(Boolean);
+    saveDb(db);
+    return ok('Порядок сохранён');
+  }
+
+  if (action === 'criteria:save') {
+    if (!can(role, 'interviews:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    const list = Array.isArray(body.criteria) ? body.criteria : [];
+    const next = list.map((c, i) => ({
+      id: c.id || 'c' + (i + 1),
+      title: str(c.title, 80).trim() || `Критерий ${i + 1}`,
+      max: Math.max(1, Math.min(10, Number(c.max) || 5)),
+    }));
+    if (!next.length) return err('Нужен хотя бы один критерий');
+    db.criteria = next;
+    audit(db, user, 'criteria:save', `${next.length} критериев`);
+    saveDb(db);
+    return ok('Критерии сохранены');
+  }
+
+  /* ================= EXAMS ================= */
+  if (action === 'exam:save') {
+    if (!can(role, 'exams:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    const title = str(body.title, 200).trim();
+    if (!title) return err('Укажите название экзамена');
+    const minScore = Math.max(0, Number(body.minScore) || 0);
+    if (body.id) {
+      const ex = db.exams.find(e => e.spec.id === body.id);
+      if (!ex) return err('Экзамен не найден', 404);
+      ex.spec.title = title;
+      ex.spec.minScore = minScore;
+      audit(db, user, 'exam:edit', title);
+    } else {
+      const id = 'exam-' + uid().slice(0, 8);
+      db.exams.push({ spec: { id, title, maxScore: 0, minScore }, questions: [] });
+      audit(db, user, 'exam:create', title);
+    }
+    saveDb(db);
+    return ok('Экзамен сохранён');
+  }
+
+  if (action === 'exam:delete') {
+    if (!can(role, 'exams:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    const idx = db.exams.findIndex(e => e.spec.id === body.id);
+    if (idx < 0) return err('Экзамен не найден', 404);
+    const [ex] = db.exams.splice(idx, 1);
+    audit(db, user, 'exam:delete', ex.spec.title);
+    saveDb(db);
+    return ok('Экзамен удалён');
+  }
+
+  if (action === 'exam:question:save') {
+    if (!can(role, 'exams:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    const ex = db.exams.find(e => e.spec.id === body.examId);
+    if (!ex) return err('Экзамен не найден', 404);
+    const text = str(body.text, 2000).trim();
+    const options = Array.isArray(body.options) ? body.options.map(o => str(o, 500).trim()).filter(Boolean) : [];
+    const answer = Number(body.answer);
+    if (!text) return err('Введите вопрос');
+    if (options.length < 2) return err('Нужно минимум 2 варианта ответа');
+    if (!Number.isInteger(answer) || answer < 0 || answer >= options.length) return err('Укажите правильный вариант');
+    const explanation = str(body.explanation, 2000).trim();
+    if (body.id) {
+      const q = ex.questions.find(x => x.id === body.id);
+      if (!q) return err('Вопрос не найден', 404);
+      Object.assign(q, { text, options, answer, explanation });
+      audit(db, user, 'exam:question:edit', `${ex.spec.title}: ${text.slice(0, 40)}`);
+    } else {
+      const qid = 'q' + uid().slice(0, 8);
+      ex.questions.push({ id: qid, text, options, answer, explanation });
+      audit(db, user, 'exam:question:create', `${ex.spec.title}: ${text.slice(0, 40)}`);
+    }
+    saveDb(db);
+    return ok('Вопрос сохранён');
+  }
+
+  if (action === 'exam:question:delete') {
+    if (!can(role, 'exams:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    const ex = db.exams.find(e => e.spec.id === body.examId);
+    if (!ex) return err('Экзамен не найден', 404);
+    const idx = ex.questions.findIndex(q => q.id === body.id);
+    if (idx < 0) return err('Вопрос не найден', 404);
+    ex.questions.splice(idx, 1);
+    audit(db, user, 'exam:question:delete', ex.spec.title);
+    saveDb(db);
+    return ok('Вопрос удалён');
+  }
+
+  if (action === 'exam:import') {
+    if (!can(role, 'exams:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    const ex = db.exams.find(e => e.spec.id === body.examId);
+    if (!ex) return err('Экзамен не найден', 404);
+    let parsed;
+    try { parsed = JSON.parse(str(body.json, 500000)); } catch { return err('Некорректный JSON'); }
+    const questions = Array.isArray(parsed) ? parsed : parsed.questions;
+    if (!Array.isArray(questions)) return err('Ожидается массив вопросов');
+    const clean = [];
+    for (const q of questions) {
+      const text = str(q.text, 2000).trim();
+      const options = Array.isArray(q.options) ? q.options.map(o => str(o, 500).trim()).filter(Boolean) : [];
+      const answer = Number(q.answer);
+      if (!text || options.length < 2 || !Number.isInteger(answer) || answer < 0 || answer >= options.length) continue;
+      clean.push({ id: q.id || 'q' + uid().slice(0, 8), text, options, answer, explanation: str(q.explanation, 2000) });
+    }
+    if (!clean.length) return err('В файле нет корректных вопросов');
+    ex.questions = clean;
+    audit(db, user, 'exam:import', `${ex.spec.title}: ${clean.length} вопросов`);
+    saveDb(db);
+    return ok(`Импортировано вопросов: ${clean.length}`);
+  }
+
+  /* ================= GLOSSARY ================= */
+  if (action === 'glossary:save') {
+    if (!can(role, 'glossary:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    const q = str(body.q, 300).trim();
+    const a = str(body.a, 4000).trim();
+    if (!q || !a) return err('Заполните вопрос и ответ');
+    if (body.id) {
+      const item = db.glossary.find(g => g.id === body.id);
+      if (!item) return err('Термин не найден', 404);
+      item.q = q; item.a = a;
+      audit(db, user, 'glossary:edit', q);
+    } else {
+      db.glossary.push({ id: uid(), q, a });
+      audit(db, user, 'glossary:create', q);
+    }
+    saveDb(db);
+    return ok('Термин сохранён');
+  }
+
+  if (action === 'glossary:delete') {
+    if (!can(role, 'glossary:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    const idx = db.glossary.findIndex(g => g.id === body.id);
+    if (idx < 0) return err('Термин не найден', 404);
+    const [g] = db.glossary.splice(idx, 1);
+    audit(db, user, 'glossary:delete', g.q);
+    saveDb(db);
+    return ok('Термин удалён');
+  }
+
+  /* ================= SETTINGS ================= */
+  if (action === 'settings:save') {
+    if (!can(role, 'settings:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    const s = db.settings || { ...DEFAULT_SETTINGS };
+    const keys = ['heroTitle', 'heroNote', 'heroLabel', 'heroSerial', 'brandTitle', 'brandSub', 'atlasGreeting', 'footerNote', 'announcement'];
+    for (const k of keys) if (k in body) s[k] = str(body[k], 2000);
+    if (Array.isArray(body.courses)) {
+      s.courses = body.courses.map(c => str(c, 200).trim()).filter(Boolean).slice(0, 30);
+      if (!s.courses.length) s.courses = DEFAULT_SETTINGS.courses;
+    }
+    db.settings = s;
+    audit(db, user, 'settings:save', 'Настройки сайта');
+    saveDb(db);
+    return ok('Настройки сохранены');
+  }
+
+  /* ================= PERMISSIONS ================= */
+  if (action === 'permissions:save') {
+    if (role !== 'admin') return err('Недостаточно прав', 403);
+    const next = body.permissions || {};
+    db.permissions = { ...(db.permissions || {}) };
+    for (const r of ['instructor', 'leadership']) {
+      if (Array.isArray(next[r])) db.permissions[r] = next[r].map(String).slice(0, 50);
+    }
+    audit(db, user, 'permissions:save', 'Права доступа');
+    saveDb(db);
+    return ok('Права сохранены');
+  }
+
+  /* ================= BACKUP ================= */
+  if (action === 'backup:import') {
+    if (!can(role, 'backup:manage', db) && role !== 'admin') return err('Недостаточно прав', 403);
+    let parsed;
+    try { parsed = JSON.parse(str(body.json, 5000000)); } catch { return err('Некорректный JSON'); }
+    if (!parsed || !Array.isArray(parsed.content) || !Array.isArray(parsed.users)) return err('Неверный формат резервной копии');
+    const keepSessions = db.sessions;
+    const merged = { ...db, ...parsed, sessions: keepSessions };
+    saveDb(merged);
+    audit(merged, user, 'backup:import', `Загружена копия от ${new Date().toLocaleString('ru-RU')}`);
+    saveDb(merged);
+    return ok('Резервная копия восстановлена');
+  }
+
+  return err('Неизвестное действие');
+}
+
+export async function GET(request) {
+  const db = getDb();
+  const user = getSessionUser(db, request);
+  if (!user) return err('Войдите в личный кабинет', 401);
+
+  const url = new URL(request.url);
+  const what = url.searchParams.get('what');
+
+  if (what === 'audit') {
+    if (!can(user.role, 'audit:view', db) && user.role !== 'admin') return err('Недостаточно прав', 403);
+    return NextResponse.json({ audit: (db.audit || []).slice(-200).reverse() });
+  }
+
+  if (what === 'backup') {
+    if (!can(user.role, 'backup:manage', db) && user.role !== 'admin') return err('Недостаточно прав', 403);
+    return NextResponse.json({ backup: db });
+  }
+
+  if (what === 'analytics') {
+    if (user.role !== 'admin' && user.role !== 'leadership') return err('Недостаточно прав', 403);
+    const users = db.users || [];
+    const results = db.results || [];
+    const content = db.content || [];
+    const byExam = {};
+    for (const r of results) {
+      if (!byExam[r.examTitle]) byExam[r.examTitle] = { attempts: 0, passed: 0, best: 0, scores: [] };
+      byExam[r.examTitle].attempts++;
+      if (r.status === 'passed') byExam[r.examTitle].passed++;
+      const pct = Math.round((r.score / Math.max(1, r.maxScore)) * 100);
+      byExam[r.examTitle].best = Math.max(byExam[r.examTitle].best, pct);
+      byExam[r.examTitle].scores.push(pct);
+    }
+    const atlasUnanswered = (db.atlasLog || []).filter(a => a.unanswered).slice(-30).reverse();
+    return NextResponse.json({
+      counts: {
+        users: users.length,
+        cadets: users.filter(u => u.role === 'cadet').length,
+        content: content.length,
+        exams: (db.exams || []).length,
+        applications: (db.applications || []).length,
+        reports: (db.reports || []).length,
+        results: results.length,
+      },
+      byExam,
+      recentResults: results.slice(-20).reverse(),
+      atlasUnanswered,
+    });
+  }
+
+  return err('Неизвестный запрос');
+}
