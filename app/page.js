@@ -28,6 +28,7 @@ import ProfileModal from '@/components/ProfileModal';
 import NotificationsPanel from '@/components/NotificationsPanel';
 import Teaser from '@/components/Teaser';
 import DossierTab from '@/components/DossierTab';
+import FloatingTimer from '@/components/FloatingTimer';
 import { ROLE_LABELS, SearchBox, SectionHead, fmtDate, fmtDuration, initials } from '@/components/ui';
 
 const NAV = [
@@ -79,6 +80,7 @@ export default function AcademyApp() {
   const [highlightContentId, setHighlightContentId] = useState('');
   const [atlasPrefill, setAtlasPrefill] = useState('');
   const [atlasTool, setAtlasTool] = useState('');
+  const [atlasActiveTool, setAtlasActiveTool] = useState('chat');
   const [dossierMemberId, setDossierMemberId] = useState(null);
   const [notifOpen, setNotifOpen] = useState(false);
 
@@ -157,7 +159,7 @@ export default function AcademyApp() {
       else if (sp.get('doc')) setCheatDoc(sp.get('doc'));
     } else if (qTab === 'atlas') {
       if (sp.get('q')) setAtlasPrefill(sp.get('q'));
-      if (sp.get('tool')) setAtlasTool(sp.get('tool'));
+      if (sp.get('tool')) { setAtlasTool(sp.get('tool')); setAtlasActiveTool(sp.get('tool')); }
     } else if (qTab === 'dossier' && sp.get('id')) {
       setDossierMemberId(sp.get('id'));
     } else if (qTab === 'requests' && sp.get('id')) {
@@ -274,9 +276,27 @@ export default function AcademyApp() {
   const askAtlas = question => {
     setTab('atlas');
     setMenuOpen(false);
+    setAtlasActiveTool('chat');
     setAtlasPrefill(question);
     syncUrl({ tab: 'atlas', q: question }, false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openAtlasTool = (toolName, scrollTargetId = '') => {
+    setTab('atlas');
+    setMenuOpen(false);
+    setAtlasTool(toolName);
+    setAtlasActiveTool(toolName || 'chat');
+    syncUrl(toolName ? { tab: 'atlas', tool: toolName } : { tab: 'atlas' }, false);
+    if (scrollTargetId) {
+      setTimeout(() => {
+        const el = document.getElementById(scrollTargetId);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        else window.scrollTo({ top: 0, behavior: 'smooth' });
+      }, 140);
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   const openDossier = memberId => {
@@ -387,6 +407,7 @@ export default function AcademyApp() {
     setMenuOpen(false);
     setSearch('');
     setHighlightContentId('');
+    if (id !== 'atlas') setAtlasActiveTool('chat');
     syncUrl({ tab: id }, false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -540,7 +561,7 @@ export default function AcademyApp() {
               </div>
             )}
 
-            {tab === 'home' && <HomeTab data={data} byType={byType} go={go} />}
+            {tab === 'home' && <HomeTab data={data} byType={byType} go={go} onOpenAtlasTool={openAtlasTool} />}
 
             {tab === 'lectures' && (
               <>
@@ -606,6 +627,7 @@ export default function AcademyApp() {
                 initialDoc={cheatDoc}
                 onConsumeInitial={() => { setCheatEntryId(null); setCheatDoc(null); }}
                 onUrlChange={p => syncUrl(p, true)}
+                onOpenArrest={() => openAtlasTool('timer', 'arrest-checklist')}
               />
             )}
 
@@ -693,11 +715,11 @@ export default function AcademyApp() {
                 onConsumePrefill={() => setAtlasPrefill('')}
                 initialTool={atlasTool}
                 onConsumeTool={() => setAtlasTool('')}
-                onToolChange={t => syncUrl(t ? { tab: 'atlas', tool: t } : { tab: 'atlas' }, true)}
+                onToolChange={t => { setAtlasActiveTool(t || 'chat'); syncUrl(t ? { tab: 'atlas', tool: t } : { tab: 'atlas' }, true); }}
               />
             )}
 
-            {tab === 'profile' && <ProfileTab data={data} go={go} />}
+            {tab === 'profile' && <ProfileTab data={data} go={go} reload={load} />}
 
             {tab === 'admin' && (
               <AdminCenter
@@ -755,6 +777,11 @@ export default function AcademyApp() {
         onOpenTerm={q => { setGsOpen(false); askAtlas(q); }}
         onOpenContent={(id, type) => { setGsOpen(false); openContent(id, type); }}
         onOpenExam={id => { setGsOpen(false); if (member) setExamId(id); else flash('Войдите в академию, чтобы начать тест', true); }}
+      />
+
+      <FloatingTimer
+        hidden={tab === 'atlas' && atlasActiveTool === 'timer'}
+        onOpen={() => openAtlasTool('timer')}
       />
 
       {notifOpen && member && (

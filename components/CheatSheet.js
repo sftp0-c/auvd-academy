@@ -126,7 +126,7 @@ function highlight(text, q) {
   return String(text).split(re).map((p, i) => (i % 2 === 1 ? <mark key={i}>{p}</mark> : p));
 }
 
-export default function CheatSheet({ initialEntryId = null, initialDoc = null, onConsumeInitial, onUrlChange }) {
+export default function CheatSheet({ initialEntryId = null, initialDoc = null, onConsumeInitial, onUrlChange, onOpenArrest }) {
   const [meta, setMeta] = useState(null);
   const [docs, setDocs] = useState([]);
   const [quick, setQuick] = useState({});
@@ -151,6 +151,7 @@ export default function CheatSheet({ initialEntryId = null, initialDoc = null, o
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedPicks, setCopiedPicks] = useState(false);
   const rootRef = useRef(null);
 
   // initial load
@@ -183,7 +184,10 @@ export default function CheatSheet({ initialEntryId = null, initialDoc = null, o
     } catch {}
   }, []);
   useEffect(() => {
-    try { localStorage.setItem(PICKS_KEY, JSON.stringify(picks)); } catch {}
+    try {
+      localStorage.setItem(PICKS_KEY, JSON.stringify(picks));
+      window.dispatchEvent(new Event('auvd-picks-change'));
+    } catch {}
   }, [picks]);
   useEffect(() => {
     try { localStorage.setItem(NOTES_KEY, JSON.stringify(notes)); } catch {}
@@ -649,6 +653,40 @@ export default function CheatSheet({ initialEntryId = null, initialDoc = null, o
                   </button>
                 </div>
               ))}
+            </div>
+          )}
+          {picks.length > 0 && (
+            <div className="cheat-picks-actions">
+              <button
+                type="button"
+                className="btn-mini"
+                onClick={async () => {
+                  const byDoc = new Map();
+                  for (const p of picks) {
+                    if (!byDoc.has(p.doc)) byDoc.set(p.doc, []);
+                    byDoc.get(p.doc).push(p.number);
+                  }
+                  const arts = [...byDoc.entries()].map(([d, nums]) => `${d} РФ ст. ${nums.join(', ')}`).join('; ');
+                  const parts = [];
+                  if (totals.years) parts.push(`Срок: ${fmtRange(totals.years, 'г.')}`);
+                  if (totals.days) parts.push(`Арест: ${fmtRange(totals.days, 'сут.')}`);
+                  if (totals.fines) parts.push(`Штраф: ${fmtRange(totals.fines, '₽')}`);
+                  if (totals.vu > 0) parts.push('Лишение ВУ');
+                  const text = parts.length ? `${arts} | ${parts.join(' · ')}` : arts;
+                  try {
+                    await navigator.clipboard.writeText(text);
+                    setCopiedPicks(true);
+                    setTimeout(() => setCopiedPicks(false), 1600);
+                  } catch {}
+                }}
+              >
+                {copiedPicks ? <><Check size={12} /> Скопировано</> : <><Copy size={12} /> Копировать</>}
+              </button>
+              {onOpenArrest && (
+                <button type="button" className="btn-mini" onClick={() => onOpenArrest()}>
+                  К аресту <ChevronRight size={12} />
+                </button>
+              )}
             </div>
           )}
           <div className="cheat-picks-foot">

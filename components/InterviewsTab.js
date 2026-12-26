@@ -1,9 +1,11 @@
 'use client';
 
-import { Check, Users } from 'lucide-react';
+import { useState } from 'react';
+import { Check, Copy, Users } from 'lucide-react';
 import { SectionHead, fmtDate } from './ui';
 
 export default function InterviewsTab({ data, candidate, setCandidate, scores, setScores, notes, setNotes, busy, postAction }) {
+  const [copiedId, setCopiedId] = useState('');
   const criteria = (data.criteria && data.criteria.length ? data.criteria : [
     { id: 'c1', title: 'RP-термины', max: 5 },
     { id: 'c2', title: 'Законодательство', max: 5 },
@@ -75,6 +77,27 @@ export default function InterviewsTab({ data, candidate, setCandidate, scores, s
             <Users size={18} />
             <span className="grow"><b>{it.candidate}</b><small>{fmtDate(it.createdAt)} · {it.notes || 'Без примечаний'}</small></span>
             <strong className="score">{it.total}/{it.maxTotal || maxTotal}</strong>
+            <button
+              type="button"
+              className="btn-mini"
+              title="Скопировать протокол для Discord"
+              onClick={async () => {
+                const lines = [
+                  `**Протокол обзвона**`,
+                  `• **Кандидат:** ${it.candidate || '—'}`,
+                  `• **Дата:** ${fmtDate(it.createdAt)}`,
+                  `• **Итог:** ${it.total}/${it.maxTotal || maxTotal}`,
+                ];
+                if (it.notes) lines.push(`• **Примечания:** ${it.notes}`);
+                try {
+                  await navigator.clipboard.writeText(lines.join('\n'));
+                  setCopiedId(it.id);
+                  setTimeout(() => setCopiedId(prev => (prev === it.id ? '' : prev)), 1600);
+                } catch {}
+              }}
+            >
+              {copiedId === it.id ? <><Check size={12} /> Скопировано</> : <><Copy size={12} /> Discord</>}
+            </button>
           </div>
         )) : <div className="empty">Протоколов пока нет.</div>}
       </div>

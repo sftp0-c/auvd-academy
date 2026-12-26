@@ -12,6 +12,7 @@ import {
 } from './ui';
 
 const RSVP_LABELS = { going: 'Буду', maybe: 'Возможно', no: 'Не смогу' };
+const isOnline = ts => Boolean(ts) && (Date.now() - ts) < 15 * 60 * 1000;
 
 export default function DossierTab({ staff, currentUser = null, initialMemberId = null, onConsumeInitial, onSelectMember, onOpenTicket }) {
   const [members, setMembers] = useState([]);
@@ -182,8 +183,11 @@ export default function DossierTab({ staff, currentUser = null, initialMemberId 
                   className={`dossier-row ${selectedId === m.id ? 'is-active' : ''}`}
                   onClick={() => { setSelectedId(m.id); onSelectMember?.(m.id); flash(''); }}
                 >
-                  <span className="avatar">
-                    {m.avatarData ? <img src={m.avatarData} alt="" /> : initials(m.characterName || m.name)}
+                  <span className="avatar-wrap">
+                    <span className="avatar">
+                      {m.avatarData ? <img src={m.avatarData} alt="" /> : initials(m.characterName || m.name)}
+                    </span>
+                    {isOnline(m.lastActiveAt) && <i className="online-dot" title="Онлайн (активность за 15 мин)" />}
                   </span>
                   <span className="dossier-row-main">
                     <b>{m.characterName || m.name}</b>
@@ -233,8 +237,11 @@ export default function DossierTab({ staff, currentUser = null, initialMemberId 
                       {detail.member.staticId ? ` · статик ${detail.member.staticId}` : ''}
                       {detail.member.login ? ` · @${detail.member.login}` : ''}
                     </p>
-                    <small className="muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, marginTop: 4 }}>
-                      <Clock3 size={12} /> Активность: {fmtDateTime(detail.member.lastActiveAt)} · В академии с {fmtDate(detail.member.createdAt)}
+                    <small className="muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                      {isOnline(detail.member.lastActiveAt) && <span className="online-pill">● Онлайн</span>}
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <Clock3 size={12} /> Активность: {fmtDateTime(detail.member.lastActiveAt)} · В академии с {fmtDate(detail.member.createdAt)}
+                      </span>
                     </small>
                   </div>
                   <button

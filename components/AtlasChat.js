@@ -3,12 +3,12 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen, BrainCircuit, Calculator, Check, ChevronRight, Copy, ExternalLink,
-  Lightbulb, Link2, MessageSquareText, Plus, Radio, Scale, Search, Send,
+  FileText, Lightbulb, Link2, MessageSquareText, Plus, Radio, Scale, Search, Send,
   ShieldCheck, Sparkles, Timer, Trash2,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/basePath';
 import { copyDeepLink, isSafeHttpUrl } from '@/lib/deepLinks';
-import { DetentionTimers, RadioGenerator } from './atlas/DutyToolkit';
+import { DetentionTimers, EmotesLibrary, RadioGenerator } from './atlas/DutyToolkit';
 
 const PICKS_KEY = 'auvd_cheat_picks_v1';
 const HISTORY_KEY = 'auvd-atlas-history-v3';
@@ -18,6 +18,7 @@ const SCOPES = [
   ['ustav', 'Устав УВД'],
   ['laws', 'Законы (НПА)'],
   ['rules', 'Правила'],
+  ['emotes', 'Отыгровки'],
   ['glossary', 'Глоссарий'],
 ];
 
@@ -32,18 +33,20 @@ const KIND_LABELS = {
   hybrid: 'БЗ + НПА',
   search: 'База знаний',
   content: 'Материал академии',
+  emote: 'Отыгровка RP',
   slang: 'Сленг RMRP',
+  hint: 'Подсказка',
 };
 
 const QUICK_CHIPS = [
+  'Что такое мг',
   'Порядок задержания',
-  'Права задержанного и Миранда',
-  'Остановка ТС (10-55)',
-  'Посчитай УК 37.1 + 61',
-  'График работы и отгул',
-  'Форма одежды и борода',
-  'Коды и радиообмен',
-  'Госслужащие и неприкосновенность',
+  'Отыгровка наручников',
+  'Миранда',
+  'Отыгровка обыска',
+  'Территория УВД',
+  'УК 37.1 + 61',
+  'Должностные статьи УК',
 ];
 
 function loadHistory() {
@@ -65,6 +68,7 @@ function addToCheatPicks(entry) {
       title: entry.title, penalty: entry.penalty || '',
     });
     localStorage.setItem(PICKS_KEY, JSON.stringify(list));
+    window.dispatchEvent(new Event('auvd-picks-change'));
     return true;
   } catch {
     return false;
@@ -119,7 +123,7 @@ export default function AtlasChat({
   }, []);
 
   useEffect(() => {
-    if (initialTool && ['chat', 'radio', 'timer'].includes(initialTool)) {
+    if (initialTool && ['chat', 'emotes', 'radio', 'timer'].includes(initialTool)) {
       setTool(initialTool);
       onConsumeTool?.();
     }
@@ -230,6 +234,7 @@ export default function AtlasChat({
   const playbooks = meta?.playbooks || [];
   const procPlaybooks = playbooks.filter(p => p.category === 'процессуалка');
   const ustavPlaybooks = playbooks.filter(p => p.category === 'устав');
+  const rulesPlaybooks = playbooks.filter(p => p.category === 'правила');
 
   return (
     <div className="atlas-chat" ref={rootRef}>
@@ -243,6 +248,7 @@ export default function AtlasChat({
           <span><Scale size={13} /> {meta ? `${meta.kbDocs} док. · ${meta.kbClauses} п.` : '—'}</span>
           <span><BookOpen size={13} /> {meta ? `${meta.cheatEntries} ст. НПА` : '—'}</span>
           {meta?.glossaryCount > 0 && <span>{meta.glossaryCount} терминов</span>}
+          {meta?.emotesCount > 0 && <span>{meta.emotesCount} отыгровок</span>}
         </div>
         {tool === 'chat' && messages.length > 0 && (
           <button className="ghost-btn atlas-clear" onClick={clear} title="Очистить историю">
@@ -255,16 +261,20 @@ export default function AtlasChat({
         <button type="button" className={tool === 'chat' ? 'is-active' : ''} onClick={() => switchTool('chat')}>
           <MessageSquareText size={14} /> Чат и поиск
         </button>
+        <button type="button" className={tool === 'emotes' ? 'is-active' : ''} onClick={() => switchTool('emotes')}>
+          <FileText size={14} /> Отыгровки (/me)
+        </button>
         <button type="button" className={tool === 'radio' ? 'is-active' : ''} onClick={() => switchTool('radio')}>
           <Radio size={14} /> Доклады и фразы
         </button>
         <button type="button" className={tool === 'timer' ? 'is-active' : ''} onClick={() => switchTool('timer')}>
-          <Timer size={14} /> Таймеры задержания
+          <Timer size={14} /> Задержание и арест
         </button>
       </div>
 
+      {tool === 'emotes' && <EmotesLibrary member={member} />}
       {tool === 'radio' && <RadioGenerator member={member} />}
-      {tool === 'timer' && <DetentionTimers />}
+      {tool === 'timer' && <DetentionTimers member={member} />}
 
       {tool === 'chat' && (
         <>
@@ -292,7 +302,7 @@ export default function AtlasChat({
               <div className="atlas-tips">
                 <div><Calculator size={15} /><span><b>Калькулятор:</b> «УК 37.1 + 61» или «посчитай 37.1, 68.4»</span></div>
                 <div><Scale size={15} /><span><b>Точная статья:</b> «ПК ст. 10», «ЗоП 12», «Устав 12.1»</span></div>
-                <div><Lightbulb size={15} /><span><b>Регламенты и сленг:</b> «10-55», «каф», «неприкосновенность», «борода»</span></div>
+                <div><Lightbulb size={15} /><span><b>По-русски и со сленгом:</b> «что такое мг», «лрп», «отыгровка обыска», «10-55», «каф»</span></div>
               </div>
 
               {(procPlaybooks.length > 0 || ustavPlaybooks.length > 0) && (
@@ -318,6 +328,21 @@ export default function AtlasChat({
                             {p.title}
                           </button>
                         ))}
+                      </div>
+                    </div>
+                  )}
+                  {rulesPlaybooks.length > 0 && (
+                    <div className="atlas-pb-col atlas-pb-col--wide">
+                      <small>ПРАВИЛА RMRP, ОТЫГРОВКИ И СОБЕСЕДОВАНИЕ</small>
+                      <div className="atlas-pb-list">
+                        {rulesPlaybooks.map(p => (
+                          <button key={p.id} type="button" onClick={() => ask(p.title, 'all')} disabled={loading}>
+                            {p.title}
+                          </button>
+                        ))}
+                        <button type="button" onClick={() => switchTool('emotes')}>
+                          Открыть все отыгровки (/me) →
+                        </button>
                       </div>
                     </div>
                   )}
@@ -364,7 +389,11 @@ export default function AtlasChat({
                   {m.role === 'assistant' && m.toolHint && (
                     <div style={{ marginTop: 8 }}>
                       <button className="btn-mini" onClick={() => switchTool(m.toolHint)}>
-                        {m.toolHint === 'timer' ? <><Timer size={12} /> Открыть таймеры задержания</> : <><Radio size={12} /> Открыть генератор докладов</>}
+                        {m.toolHint === 'timer'
+                          ? <><Timer size={12} /> Открыть чеклисты и таймеры</>
+                          : m.toolHint === 'emotes'
+                            ? <><FileText size={12} /> Открыть все отыгровки (/me)</>
+                            : <><Radio size={12} /> Открыть генератор докладов</>}
                       </button>
                     </div>
                   )}
@@ -471,7 +500,7 @@ export default function AtlasChat({
               ref={inputRef}
               value={q}
               onChange={e => setQ(e.target.value)}
-              placeholder="Например: «ПК ст. 10», «УК 37.1 + 61», «10-55», «можно ли бороду»..."
+              placeholder="Например: «что такое мг», «отыгровка наручников», «УК 37.1 + 61», «миранда»..."
               aria-busy={loading}
             />
             <button

@@ -2,11 +2,11 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, BookOpen, Bookmark, ChevronRight, ClipboardCheck, KeyRound, Trophy } from 'lucide-react';
+import { ArrowRight, BookOpen, Bookmark, ChevronRight, ClipboardCheck, KeyRound, LogOut, Monitor, Trophy } from 'lucide-react';
 import { apiFetch } from '@/lib/basePath';
-import { ROLE_LABELS, SectionHead, fmtDate, fmtDuration, initials } from './ui';
+import { ROLE_LABELS, SectionHead, fmtDate, fmtDateTime, fmtDuration, initials } from './ui';
 
-export default function ProfileTab({ data, go }) {
+export default function ProfileTab({ data, go, reload }) {
   const member = data.member;
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
@@ -14,6 +14,8 @@ export default function ProfileTab({ data, go }) {
   const [pwBusy, setPwBusy] = useState(false);
   const [pwMsg, setPwMsg] = useState('');
   const [pwErr, setPwErr] = useState(false);
+  const [sessBusy, setSessBusy] = useState(false);
+  const [sessMsg, setSessMsg] = useState('');
 
   const changePassword = async e => {
     e.preventDefault();
@@ -180,7 +182,8 @@ export default function ProfileTab({ data, go }) {
             )) : <div className="empty">Закладок пока нет. Добавляйте документы из базы знаний и материалы.</div>}
           </div>
 
-          <div className="panel" style={{ marginTop: 18, maxWidth: 560 }}>
+          <div className="two-col" style={{ marginTop: 18, alignItems: 'start' }}>
+          <div className="panel">
             <h2 style={{ display: 'flex', alignItems: 'center', gap: 7 }}><KeyRound size={16} /> Безопасность: смена пароля</h2>
             <p className="muted" style={{ marginTop: 0, fontSize: 12.5 }}>После смены пароля все остальные активные сессии будут завершены.</p>
             <form onSubmit={changePassword}>
@@ -203,6 +206,58 @@ export default function ProfileTab({ data, go }) {
                 <KeyRound size={14} /> {pwBusy ? 'Сохранение...' : 'Обновить пароль'}
               </button>
             </form>
+          </div>
+
+          <div className="panel">
+            <h2 style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+              <Monitor size={16} /> Активные сессии <span className="count">{(data.sessions || []).length}</span>
+            </h2>
+            <p className="muted" style={{ marginTop: 0, fontSize: 12.5 }}>
+              Сессия автоматически продлевается на 14 дней при регулярной активности.
+            </p>
+            {(data.sessions || []).length ? (data.sessions || []).map(s => (
+              <div className="list-row" key={s.id}>
+                <Monitor size={15} />
+                <span className="grow">
+                  <b>
+                    {s.ua || 'Браузер'}{' '}
+                    {s.current && <span className="pill approved" style={{ fontSize: 10, marginLeft: 4 }}>Текущая</span>}
+                  </b>
+                  <small>Вход: {fmtDateTime(s.createdAt)} · до {fmtDate(s.expiresAt)}</small>
+                </span>
+              </div>
+            )) : <div className="empty">Нет данных о сессиях.</div>}
+            {sessMsg && <div className="notice" style={{ marginTop: 10 }} role="status">{sessMsg}</div>}
+            {(data.sessions || []).length > 1 && (
+              <button
+                type="button"
+                className="btn-mini danger"
+                style={{ marginTop: 12 }}
+                disabled={sessBusy}
+                onClick={async () => {
+                  if (!confirm('Завершить вход на всех остальных устройствах?')) return;
+                  setSessBusy(true);
+                  setSessMsg('');
+                  try {
+                    const res = await apiFetch('/api/auth', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ action: 'sessions:revoke-others' }),
+                    });
+                    const j = await res.json();
+                    setSessMsg(j.message || j.error || 'Готово');
+                    if (res.ok) await reload?.();
+                  } catch {
+                    setSessMsg('Ошибка сети');
+                  } finally {
+                    setSessBusy(false);
+                  }
+                }}
+              >
+                <LogOut size={13} /> Завершить остальные
+              </button>
+            )}
+          </div>
           </div>
         </>
       )}

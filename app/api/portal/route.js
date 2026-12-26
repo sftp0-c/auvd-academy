@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getDb, saveDb, publicSettings } from '@/lib/store';
-import { getSessionUser, publicMember, uid } from '@/lib/auth';
+import { COOKIE_NAME, applySlidingSession, getSessionUser, listUserSessions, publicMember, uid } from '@/lib/auth';
 import { canSee, isStaff, isAdmin } from '@/lib/access';
 import { can } from '@/lib/permissions';
 import { audit, notify } from '@/lib/audit';
@@ -44,6 +44,7 @@ export async function GET(request) {
         .map(([k, v]) => [k.slice(user.id.length + 1), { attempts: v.attempts, passed: v.passed, nextAt: v.nextAt }])
     ) : {},
     notifications: (db.notifications || []).filter(n => n.userId === user?.id).slice(-30).reverse(),
+    sessions: user ? listUserSessions(db, user.id, request.cookies?.get(COOKIE_NAME)?.value || '') : [],
   };
 
   if (isStaff(role)) {
@@ -73,7 +74,9 @@ export async function GET(request) {
     payload.adminInviteCode = (db.settings && db.settings.inviteCode) || '';
   }
 
-  return NextResponse.json(payload, { headers: { 'Cache-Control': 'no-store' } });
+  const res = NextResponse.json(payload, { headers: { 'Cache-Control': 'no-store' } });
+  if (user) applySlidingSession(db, request, res);
+  return res;
 }
 
 export async function POST(request) {

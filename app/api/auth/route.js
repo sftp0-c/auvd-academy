@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getDb, saveDb } from '@/lib/store';
 import {
   COOKIE_NAME, hashPassword, verifyPassword, createSession, destroySession,
-  uid, publicMember, cookieOptions, isHttpsRequest, getSessionUser,
+  uid, publicMember, cookieOptions, isHttpsRequest, getSessionUser, revokeOtherSessions,
 } from '@/lib/auth';
 import { getClientIp, checkRateLimit, resetRateLimit } from '@/lib/rateLimit';
 import { serverBasePath } from '@/lib/basePath';
@@ -94,7 +94,7 @@ export async function POST(request) {
     };
     db.users.push(user);
     saveDb(db);
-    const token = createSession(db, user.id);
+    const token = createSession(db, user.id, request);
     const res = NextResponse.json({ ok: true, message: 'Аккаунт создан', member: publicMember(user) }, { status: 201 });
     res.cookies.set(COOKIE_NAME, token, cookieOptions(request));
     return res;
@@ -130,7 +130,7 @@ export async function POST(request) {
     resetRateLimit(`login:${ip}:${login}`);
     user.lastActiveAt = Date.now();
     saveDb(db);
-    const token = createSession(db, user.id);
+    const token = createSession(db, user.id, request);
     const res = NextResponse.json({ ok: true, message: 'Выполнен вход', member: publicMember(user) });
     res.cookies.set(COOKIE_NAME, token, cookieOptions(request));
     return res;
@@ -156,10 +156,22 @@ export async function POST(request) {
     }
     user.passwordHash = hashPassword(nextPw);
     db.sessions = (db.sessions || []).filter(s => s.userId !== user.id);
-    const token = createSession(db, user.id);
+    const token = createSession(db, user.id, request);
     const res = NextResponse.json({ ok: true, message: 'Пароль обновлён. Остальные сессии завершены.' });
     res.cookies.set(COOKIE_NAME, token, cookieOptions(request));
     return res;
+  }
+
+  if (action === 'sessions:revoke-others') {
+    const user = getSessionUser(db, request, { touch: false });
+    if (!user) return NextResponse.json({ error: 'Войдите в личный кабинет' }, { status: 401 });
+    const currentToken = request.cookies?.get(COOKIE_NAME)?.value || '';
+    const removed = revokeOtherSessions(db, user.id, currentToken);
+    return NextResponse.json({
+      ok: true,
+      removed,
+      message: removed > 0 ? `Завершено других сессий: ${removed}` : 'Других активных сессий нет',
+    });
   }
 
   return NextResponse.json({ error: 'Неизвестное действие' }, { status: 400 });

@@ -1,13 +1,95 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  Check, Copy, Pause, Play, Radio, RotateCcw, ShieldAlert, Timer, Volume2,
+  Bell, BellOff, Check, Copy, FileText, Pause, Play, Radio, RefreshCw, RotateCcw,
+  Scale, Search, ShieldAlert, ShieldCheck, Timer, Volume2,
 } from 'lucide-react';
+import { EMOTES, EMOTE_CATEGORIES, renderEmoteText } from '@/lib/emotes';
+import { fmtRange, sumPenalties } from '@/lib/penalty';
 
 const PROFILE_KEY = 'auvd-atlas-radio-profile-v1';
 const TIMERS_KEY = 'auvd-atlas-timers-v1';
+const TIMER_SOUND_KEY = 'auvd-atlas-timer-sound-v1';
 const CHECKLIST_KEY = 'auvd-atlas-detention-check-v1';
+const ARREST_CHECKLIST_KEY = 'auvd-atlas-arrest-check-v1';
+const PICKS_KEY = 'auvd_cheat_picks_v1';
+
+function playSoftBeep() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    gain.gain.setValueAtTime(0.001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.08, ctx.currentTime + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.46);
+    setTimeout(() => { try { ctx.close(); } catch {} }, 600);
+  } catch {}
+}
+
+function readPicks() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(PICKS_KEY) || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function buildProtocolLine(picks, who) {
+  if (!picks.length) {
+    return `УК РФ: ст. [указать статьи] | Срок: [указать срок] | Оформил: УВД по ЦАО, ${who}`;
+  }
+  const byDoc = new Map();
+  for (const e of picks) {
+    if (!byDoc.has(e.doc)) byDoc.set(e.doc, []);
+    byDoc.get(e.doc).push(e.number);
+  }
+  const arts = [...byDoc.entries()].map(([d, nums]) => `${d} РФ ст. ${nums.join(', ')}`).join('; ');
+  const totals = sumPenalties(picks);
+  const parts = [];
+  const y = fmtRange(totals.years, 'г.');
+  const d = fmtRange(totals.days, 'сут.');
+  const f = fmtRange(totals.fines, '₽');
+  if (y) parts.push(`Срок: ${y}`);
+  if (d) parts.push(`Арест: ${d}`);
+  if (f) parts.push(`Штраф: ${f}`);
+  if (totals.maxStars > 0) parts.push('★'.repeat(Math.min(totals.maxStars, 6)));
+  if (totals.vu > 0) parts.push('Лишение ВУ');
+  return `${arts} | ${parts.length ? parts.join(' · ') : 'см. статьи'} | Оформил: УВД по ЦАО, ${who}`;
+}
+
+function restoreTimersFromStorage() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(TIMERS_KEY) || 'null');
+    if (saved && typeof saved === 'object') {
+      const now = Date.now();
+      const restored = { ...DEFAULT_TIMERS };
+      for (const k of Object.keys(DEFAULT_TIMERS)) {
+        if (saved[k]) {
+          const t = { ...DEFAULT_TIMERS[k], ...saved[k] };
+          if (t.running && t.updatedAt) {
+            const elapsed = Math.floor((now - t.updatedAt) / 1000);
+            t.left = Math.max(0, t.left - elapsed);
+            t.updatedAt = now;
+            if (t.left === 0) t.running = false;
+          }
+          restored[k] = t;
+        }
+      }
+      return restored;
+    }
+  } catch {}
+  return DEFAULT_TIMERS;
+}
 
 const TEN_CODES = [
   ['Код 0', 'Общая тревога, огневая поддержка + 10-20'],
@@ -211,16 +293,26 @@ const DEFAULT_TIMERS = {
   prelim: { label: 'Предварительное', ref: 'ПК ст. 6.3', total: 15 * 60, left: 15 * 60, running: false, updatedAt: 0 },
   lawyer: { label: 'Беседа с адвокатом', ref: 'ПК ст. 9.4', total: 5 * 60, left: 5 * 60, running: false, updatedAt: 0 },
   call: { label: 'Телефонный звонок', ref: 'ПК ст. 9.3', total: 2 * 60, left: 2 * 60, running: false, updatedAt: 0 },
+  govReply: { label: 'Ответ СК / Прокуратуры', ref: 'ПК ст. 10.3', total: 5 * 60, left: 5 * 60, running: false, updatedAt: 0 },
+  govArrive: { label: 'Приезд СК / Прокуратуры', ref: 'ПК ст. 10.3', total: 10 * 60, left: 10 * 60, running: false, updatedAt: 0 },
 };
 
 const DETENTION_STEPS = [
-  'Применены спецсредства (ЭШУ / наручники)',
-  'Показано удостоверение, названы должность, звание, фамилия',
+  'Применены спецсредства (ЭШУ / наручники / дубинка при необходимости)',
+  'Показано удостоверение, названы должность, звание, фамилия (засекреченные — жетон и позывной)',
   'Оглашён перечень инкриминируемых статей',
-  'Проведён личный обыск (оружие с лицензией не изымать!)',
+  'Проведён личный обыск (оружие с лицензией не изымать — ПК ст. 19.2)',
   'Задержанный доставлен в отдел / КПЗ',
-  'По требованию оглашены и реализованы права (звонок 2 мин / адвокат 5 мин)',
-  'Перед арестом: уведомление, повторный обыск, запись в личное дело (ПК 18)',
+  'По требованию оглашены и реализованы права (звонок 2 мин — ПК 9.3, адвокат 5 мин — ПК 9.4)',
+];
+
+const ARREST_STEPS = [
+  'Установлен факт вины; статья предусматривает лишение свободы (ПК ст. 18.1)',
+  'Выполнены все пункты задержания, права реализованы до перехода к аресту (ПК ст. 8.2, 10.1)',
+  'Уведомлены арестуемый и иные субъекты: названы статьи и кратко описана причина (ПК ст. 18.2 п. 1)',
+  'Проведён повторный личный обыск и изъят нелегал (оружие с лицензией не изымать — ПК ст. 18.2 п. 2, 19.2)',
+  'Заполнено личное дело (протокол): указаны статьи/части с указанием Кодекса (ПК ст. 18.3)',
+  'Произведён арест на установленный срок и помещение в камеру КПЗ (ПК ст. 18.2 п. 3)',
 ];
 
 function fmtClock(sec) {
@@ -230,88 +322,179 @@ function fmtClock(sec) {
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 }
 
-export function DetentionTimers() {
+function saveTimersAndNotify(next) {
+  try {
+    localStorage.setItem(TIMERS_KEY, JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent('auvd-timers-change', { detail: { source: 'toolkit' } }));
+  } catch {}
+}
+
+export function DetentionTimers({ member } = {}) {
   const [timers, setTimers] = useState(DEFAULT_TIMERS);
   const [checks, setChecks] = useState({});
+  const [arrestChecks, setArrestChecks] = useState({});
+  const [soundOn, setSoundOn] = useState(true);
+  const [picks, setPicks] = useState([]);
+  const [copiedProto, setCopiedProto] = useState(false);
+  const [profileWho, setProfileWho] = useState('[звание Фамилия]');
 
   useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(TIMERS_KEY) || 'null');
-      if (saved && typeof saved === 'object') {
-        const now = Date.now();
-        const restored = { ...DEFAULT_TIMERS };
-        for (const k of Object.keys(DEFAULT_TIMERS)) {
-          if (saved[k]) {
-            const t = { ...DEFAULT_TIMERS[k], ...saved[k] };
-            if (t.running && t.updatedAt) {
-              const elapsed = Math.floor((now - t.updatedAt) / 1000);
-              t.left = Math.max(0, t.left - elapsed);
-              t.updatedAt = now;
-              if (t.left === 0) t.running = false;
-            }
-            restored[k] = t;
-          }
-        }
-        setTimers(restored);
-      }
-    } catch {}
+    setTimers(restoreTimersFromStorage());
+    setPicks(readPicks());
     try {
       const c = JSON.parse(localStorage.getItem(CHECKLIST_KEY) || 'null');
       if (c && typeof c === 'object') setChecks(c);
     } catch {}
-  }, []);
+    try {
+      const ac = JSON.parse(localStorage.getItem(ARREST_CHECKLIST_KEY) || 'null');
+      if (ac && typeof ac === 'object') setArrestChecks(ac);
+    } catch {}
+    try {
+      const snd = localStorage.getItem(TIMER_SOUND_KEY);
+      if (snd === '0') setSoundOn(false);
+    } catch {}
+    try {
+      const saved = JSON.parse(localStorage.getItem(PROFILE_KEY) || 'null');
+      const rank = saved?.rank || member?.rank || 'Рядовой';
+      const surname = saved?.surname || (member?.characterName || member?.name || 'Фамилия').split(/\s+/).slice(-1)[0];
+      setProfileWho(`${rank} ${surname}`.trim());
+    } catch {}
 
-  useEffect(() => {
-    try { localStorage.setItem(TIMERS_KEY, JSON.stringify(timers)); } catch {}
-  }, [timers]);
+    const onTimersSync = e => {
+      if (e?.detail?.source === 'toolkit') return;
+      setTimers(restoreTimersFromStorage());
+    };
+    const onStorage = e => {
+      if (!e.key || e.key === TIMERS_KEY) setTimers(restoreTimersFromStorage());
+      if (!e.key || e.key === PICKS_KEY) setPicks(readPicks());
+    };
+    const onPicks = () => setPicks(readPicks());
+    window.addEventListener('auvd-timers-change', onTimersSync);
+    window.addEventListener('auvd-picks-change', onPicks);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('auvd-timers-change', onTimersSync);
+      window.removeEventListener('auvd-picks-change', onPicks);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [member]);
 
   useEffect(() => {
     try { localStorage.setItem(CHECKLIST_KEY, JSON.stringify(checks)); } catch {}
   }, [checks]);
 
   useEffect(() => {
-    const anyRunning = Object.values(timers).some(t => t.running);
+    try { localStorage.setItem(ARREST_CHECKLIST_KEY, JSON.stringify(arrestChecks)); } catch {}
+  }, [arrestChecks]);
+
+  const anyRunning = Object.values(timers).some(t => t.running);
+
+  useEffect(() => {
     if (!anyRunning) return;
     const id = setInterval(() => {
       const now = Date.now();
+      let expiredNow = false;
       setTimers(prev => {
+        let changed = false;
         const next = { ...prev };
         for (const [k, t] of Object.entries(prev)) {
           if (!t.running) continue;
           const elapsed = Math.floor((now - (t.updatedAt || now)) / 1000);
           if (elapsed <= 0) continue;
+          changed = true;
           const left = Math.max(0, t.left - elapsed);
+          if (left === 0 && t.left > 0) expiredNow = true;
           next[k] = { ...t, left, updatedAt: now, running: left > 0 };
         }
-        return next;
+        if (changed) {
+          try { localStorage.setItem(TIMERS_KEY, JSON.stringify(next)); } catch {}
+        }
+        return changed ? next : prev;
       });
+      if (expiredNow && soundOn) playSoftBeep();
     }, 500);
     return () => clearInterval(id);
-  }, [timers]);
+  }, [anyRunning, soundOn]);
 
   const toggle = key => {
     const now = Date.now();
     setTimers(prev => {
       const t = prev[key];
-      if (t.left <= 0) return prev;
-      return { ...prev, [key]: { ...t, running: !t.running, updatedAt: now } };
+      if (!t || t.left <= 0) return prev;
+      const elapsed = t.running && t.updatedAt ? Math.floor((now - t.updatedAt) / 1000) : 0;
+      const left = Math.max(0, t.left - Math.max(0, elapsed));
+      const next = { ...prev, [key]: { ...t, left, running: !t.running && left > 0, updatedAt: now } };
+      saveTimersAndNotify(next);
+      return next;
     });
   };
 
   const reset = key => {
-    setTimers(prev => ({
-      ...prev,
-      [key]: { ...prev[key], left: prev[key].total, running: false, updatedAt: 0 },
-    }));
+    setTimers(prev => {
+      const next = { ...prev, [key]: { ...prev[key], left: prev[key].total, running: false, updatedAt: 0 } };
+      saveTimersAndNotify(next);
+      return next;
+    });
   };
 
-  const doneCount = Object.values(checks).filter(Boolean).length;
+  const toggleSound = () => {
+    setSoundOn(prev => {
+      const next = !prev;
+      try { localStorage.setItem(TIMER_SOUND_KEY, next ? '1' : '0'); } catch {}
+      return next;
+    });
+  };
+
+  const detDone = DETENTION_STEPS.filter((_, i) => Boolean(checks[i])).length;
+  const arrDone = ARREST_STEPS.filter((_, i) => Boolean(arrestChecks[i])).length;
+
+  const waitRunning = timers.lawyer.running || timers.govReply.running || timers.govArrive.running;
+  const mainStarted = timers.main.left < timers.main.total && timers.main.left > 0;
+  const shouldSuggestPause = waitRunning && timers.main.running;
+  const shouldSuggestResume = !waitRunning && mainStarted && !timers.main.running;
+
+  const protocolLine = useMemo(() => buildProtocolLine(picks, profileWho), [picks, profileWho]);
+
+  const copyProtocol = async () => {
+    try {
+      await navigator.clipboard.writeText(protocolLine);
+      setCopiedProto(true);
+      setTimeout(() => setCopiedProto(false), 1600);
+    } catch {}
+  };
 
   return (
     <div className="atlas-tool">
-      <p className="muted" style={{ margin: '0 0 12px', fontSize: 12 }}>
-        Таймеры сохраняются при переключении вкладок. По <b>ПК ст. 14.2</b> время задержания ставится на паузу на время допроса, ожидания адвоката или руководства.
-      </p>
+      <div className="atlas-timer-topbar">
+        <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+          Таймеры сохраняются при переключении вкладок. По <b>ПК ст. 14.2</b> время задержания ставится на паузу на время допроса, ожидания адвоката или руководства.
+        </p>
+        <button
+          type="button"
+          className="btn-mini"
+          onClick={toggleSound}
+          title={soundOn ? 'Выключить сигнал по окончании таймера' : 'Включить сигнал по окончании таймера'}
+        >
+          {soundOn ? <><Bell size={12} /> Звук вкл</> : <><BellOff size={12} /> Звук выкл</>}
+        </button>
+      </div>
+
+      {shouldSuggestPause && (
+        <div className="atlas-pause-hint">
+          <span>Идёт ожидание адвоката / СК / прокуратуры — по <b>ПК ст. 14.2</b> основной таймер можно поставить на паузу.</span>
+          <button type="button" className="btn-mini" onClick={() => toggle('main')}>
+            <Pause size={12} /> Пауза 60:00
+          </button>
+        </div>
+      )}
+      {shouldSuggestResume && (
+        <div className="atlas-pause-hint">
+          <span>Таймер задержания на паузе ({fmtClock(timers.main.left)}).</span>
+          <button type="button" className="btn-mini" onClick={() => toggle('main')}>
+            <Play size={12} /> Возобновить 60:00
+          </button>
+        </div>
+      )}
 
       <div className="atlas-timers-grid">
         {Object.entries(timers).map(([k, t]) => {
@@ -343,25 +526,184 @@ export function DetentionTimers() {
         })}
       </div>
 
-      <div className="atlas-checklist">
-        <div className="atlas-checklist-head">
-          <b>Чеклист задержания и ареста (ПК ст. 10, 18) · {doneCount}/{DETENTION_STEPS.length}</b>
-          {doneCount > 0 && (
-            <button type="button" className="btn-mini" onClick={() => setChecks({})}>
-              <RotateCcw size={12} /> Сбросить
-            </button>
-          )}
+      <div className="atlas-checklists-grid">
+        <div id="detention-checklist" className={`atlas-checklist ${detDone === DETENTION_STEPS.length ? 'is-complete' : ''}`}>
+          <div className="atlas-checklist-head">
+            <b><ShieldCheck size={14} /> Задержание (ПК ст. 8–10) · {detDone}/{DETENTION_STEPS.length}</b>
+            {detDone > 0 && (
+              <button type="button" className="btn-mini" onClick={() => setChecks({})}>
+                <RotateCcw size={12} /> Сбросить
+              </button>
+            )}
+          </div>
+          {DETENTION_STEPS.map((step, i) => (
+            <label key={i} className={`atlas-check-row ${checks[i] ? 'is-done' : ''}`}>
+              <input
+                type="checkbox"
+                checked={Boolean(checks[i])}
+                onChange={() => setChecks(prev => ({ ...prev, [i]: !prev[i] }))}
+              />
+              <span>{i + 1}. {step}</span>
+            </label>
+          ))}
         </div>
-        {DETENTION_STEPS.map((step, i) => (
-          <label key={i} className={`atlas-check-row ${checks[i] ? 'is-done' : ''}`}>
-            <input
-              type="checkbox"
-              checked={Boolean(checks[i])}
-              onChange={() => setChecks(prev => ({ ...prev, [i]: !prev[i] }))}
-            />
-            <span>{i + 1}. {step}</span>
-          </label>
+
+        <div id="arrest-checklist" className={`atlas-checklist ${arrDone === ARREST_STEPS.length ? 'is-complete' : ''}`}>
+          <div className="atlas-checklist-head">
+            <b><Scale size={14} /> Арест (ПК ст. 18) · {arrDone}/{ARREST_STEPS.length}</b>
+            {arrDone > 0 && (
+              <button type="button" className="btn-mini" onClick={() => setArrestChecks({})}>
+                <RotateCcw size={12} /> Сбросить
+              </button>
+            )}
+          </div>
+          {ARREST_STEPS.map((step, i) => (
+            <label key={i} className={`atlas-check-row ${arrestChecks[i] ? 'is-done' : ''}`}>
+              <input
+                type="checkbox"
+                checked={Boolean(arrestChecks[i])}
+                onChange={() => setArrestChecks(prev => ({ ...prev, [i]: !prev[i] }))}
+              />
+              <span>{i + 1}. {step}</span>
+            </label>
+          ))}
+
+          <div className="atlas-arrest-proto">
+            <div className="atlas-arrest-proto-head">
+              <span>Личное дело (ПК ст. 18.3){picks.length > 0 ? ` · из подборки (${picks.length})` : ''}</span>
+              <div style={{ display: 'flex', gap: 5 }}>
+                <button
+                  type="button"
+                  className="btn-mini"
+                  title="Обновить из подборки Шпаргалки"
+                  onClick={() => setPicks(readPicks())}
+                >
+                  <RefreshCw size={11} />
+                </button>
+                <button type="button" className="btn-mini" onClick={copyProtocol}>
+                  {copiedProto ? <><Check size={11} /> Скопировано</> : <><Copy size={11} /> Копировать</>}
+                </button>
+              </div>
+            </div>
+            <div className="atlas-arrest-proto-text">{protocolLine}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+
+export function EmotesLibrary({ member }) {
+  const defaultRank = member?.rank || 'Рядовой';
+  const defaultName = (member?.characterName || member?.name || 'Фамилия').split(/\s+/).slice(-1)[0];
+
+  const [rank, setRank] = useState(defaultRank);
+  const [surname, setSurname] = useState(defaultName);
+  const [cat, setCat] = useState('all');
+  const [q, setQ] = useState('');
+  const [copiedKey, setCopiedKey] = useState('');
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PROFILE_KEY) || 'null');
+      if (saved?.rank) setRank(saved.rank);
+      if (saved?.surname) setSurname(saved.surname);
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    try { localStorage.setItem(PROFILE_KEY, JSON.stringify({ rank, surname })); } catch {}
+  }, [rank, surname]);
+
+  const filtered = useMemo(() => {
+    const s = q.trim().toLowerCase().replace(/ё/g, 'е');
+    return EMOTES.filter(em => {
+      if (cat !== 'all' && em.category !== cat) return false;
+      if (!s) return true;
+      const hay = `${em.title} ${em.ref} ${em.keywords.join(' ')}`.toLowerCase().replace(/ё/g, 'е');
+      return hay.includes(s);
+    });
+  }, [cat, q]);
+
+  const copy = async (text, key) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(prev => (prev === key ? '' : prev)), 1500);
+    } catch {}
+  };
+
+  const ctx = { rank: rank || 'Рядовой', surname: surname || 'Фамилия', dept: member?.department || 'УВД по ЦАО' };
+
+  return (
+    <div className="atlas-tool">
+      <div className="atlas-emote-rule">
+        <FileText size={15} />
+        <span>
+          <b>Золотое правило RMRP (п. 4.17 ПП):</b> <code>/me</code> — с <b>маленькой</b> буквы, <b>без</b> точки.{' '}
+          <code>/do</code> — с <b>большой</b> буквы, <b>с</b> точкой. Системные действия повторно отыгрывать не нужно.
+        </span>
+      </div>
+
+      <div className="atlas-emote-controls">
+        <label className="searchbox" style={{ flex: 1, minWidth: 200 }}>
+          <Search size={15} />
+          <input placeholder="Поиск отыгровки: наручники, обыск, звонок, бодикамера..." value={q} onChange={e => setQ(e.target.value)} />
+        </label>
+        <input className="atlas-emote-mini" value={rank} onChange={e => setRank(e.target.value)} placeholder="Звание" aria-label="Звание" />
+        <input className="atlas-emote-mini" value={surname} onChange={e => setSurname(e.target.value)} placeholder="Фамилия" aria-label="Фамилия" />
+      </div>
+
+      <div className="atlas-tool-tabs" style={{ marginTop: 10 }}>
+        {EMOTE_CATEGORIES.map(([id, label]) => (
+          <button key={id} type="button" className={cat === id ? 'is-active' : ''} onClick={() => setCat(id)}>
+            {label}
+          </button>
         ))}
+      </div>
+
+      <div className="atlas-emotes-grid">
+        {filtered.map(em => {
+          const renderedLines = em.lines.map(ln => renderEmoteText([ln], ctx));
+          const copyableAll = renderedLines.filter(ln => !ln.startsWith('---')).join('\n');
+          return (
+            <article className="atlas-emote-card" key={em.id}>
+              <header className="atlas-emote-head">
+                <div>
+                  <b>{em.title}</b>
+                  <span>{em.ref}</span>
+                </div>
+                <button type="button" className="btn-mini" onClick={() => copy(copyableAll, `all-${em.id}`)}>
+                  {copiedKey === `all-${em.id}` ? <><Check size={12} /> Всё</> : <><Copy size={12} /> Всё</>}
+                </button>
+              </header>
+              {em.note && <p className="atlas-emote-note">{em.note}</p>}
+              <div className="atlas-emote-lines">
+                {renderedLines.map((ln, idx) => {
+                  if (ln.startsWith('---')) {
+                    return <div className="atlas-emote-sep" key={idx}>{ln.replace(/^---\s*|\s*---$/g, '')}</div>;
+                  }
+                  const key = `${em.id}-${idx}`;
+                  const isCmd = ln.startsWith('/');
+                  return (
+                    <button
+                      type="button"
+                      key={idx}
+                      className={`atlas-emote-line ${isCmd ? 'is-cmd' : ''}`}
+                      onClick={() => copy(ln, key)}
+                      title="Нажмите, чтобы скопировать строку"
+                    >
+                      <span>{ln}</span>
+                      {copiedKey === key ? <Check size={12} className="is-ok" /> : <Copy size={11} className="is-ico" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </article>
+          );
+        })}
+        {!filtered.length && <div className="empty" style={{ gridColumn: '1 / -1' }}>Отыгровки по запросу не найдены.</div>}
       </div>
     </div>
   );

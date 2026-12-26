@@ -1,14 +1,14 @@
 'use client';
 
 import {
-  Activity, ArrowRight, BookOpen, BrainCircuit, ClipboardCheck,
-  FileText, Shield, ShieldCheck, Sparkles,
+  Activity, ArrowRight, BookMarked, BookOpen, BrainCircuit, ClipboardCheck,
+  FileText, Radio, Shield, ShieldCheck, Sparkles, Timer,
 } from 'lucide-react';
 import { Card } from './ContentCards';
 import { ROLE_LABELS } from './ui';
 import { withBase } from '@/lib/basePath';
 
-export default function HomeTab({ data, byType, go }) {
+export default function HomeTab({ data, byType, go, onOpenAtlasTool }) {
   const member = data.member;
   const lectures = byType('lecture');
   const exams = byType('exam');
@@ -46,31 +46,49 @@ export default function HomeTab({ data, byType, go }) {
       </section>
 
       <div className="stats">
-        <div className="stat">
+        <button type="button" className="stat" onClick={() => go('lectures')} style={{ textAlign: 'left' }}>
           <BookOpen size={19} className="stat-icon" />
           <small>ЛЕКЦИИ</small>
           <strong>{lectures.length}</strong>
           <span>учебных материала</span>
-        </div>
-        <div className="stat">
+        </button>
+        <button type="button" className="stat" onClick={() => go('exams')} style={{ textAlign: 'left' }}>
           <ClipboardCheck size={19} className="stat-icon" />
           <small>ЭКЗАМЕНЫ</small>
           <strong>{exams.length}</strong>
           <span>доступных тестов</span>
-        </div>
-        <div className="stat">
+        </button>
+        <button type="button" className="stat" onClick={() => go('profile')} style={{ textAlign: 'left' }}>
           <Activity size={19} className="stat-icon" />
           <small>МОЙ ДОСТУП</small>
           <strong className="word">{ROLE_LABELS[member?.role || 'guest']}</strong>
           <span>{member?.department || 'Гостевой режим'}</span>
-        </div>
-        <div className="stat">
+        </button>
+        <button type="button" className="stat" onClick={() => go('atlas')} style={{ textAlign: 'left' }}>
           <BrainCircuit size={19} className="stat-icon" />
           <small>АТЛАС</small>
           <strong className="word">Атлас AI</strong>
           <span>Помощник по правилам и НПА</span>
-        </div>
+        </button>
       </div>
+
+      {member && (
+        <div className="duty-quick-bar">
+          <span className="duty-quick-label">НА СМЕНУ</span>
+          <button type="button" onClick={() => onOpenAtlasTool?.('timer')}>
+            <Timer size={14} /> Задержание и арест
+          </button>
+          <button type="button" onClick={() => go('cheat')}>
+            <BookMarked size={14} /> Шпаргалка НПА
+          </button>
+          <button type="button" onClick={() => onOpenAtlasTool?.('emotes')}>
+            <FileText size={14} /> Отыгровки (/me)
+          </button>
+          <button type="button" onClick={() => onOpenAtlasTool?.('radio')}>
+            <Radio size={14} /> Доклады в рацию
+          </button>
+        </div>
+      )}
 
       <div className="section-head compact">
         <div>

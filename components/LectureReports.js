@@ -5,7 +5,7 @@ import { apiFetch } from '@/lib/basePath';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FileText, Plus, Trash2, X, Check, Upload, Image as ImageIcon, Video,
-  CalendarClock, UserRound, Users, BookOpen, Pencil, Loader2, Send, GraduationCap,
+  CalendarClock, Copy, UserRound, Users, BookOpen, Pencil, Loader2, Send, GraduationCap,
 } from 'lucide-react';
 
 function fmtDate(ts) {
@@ -28,6 +28,7 @@ export default function LectureReports({ member, isStaff }) {
   const [reqForm, setReqForm] = useState({ nick: '', topic: '', when: '' });
   const [busy, setBusy] = useState(false);
   const [lightbox, setLightbox] = useState(null);
+  const [copiedId, setCopiedId] = useState('');
 
   // подставляем ник из профиля при входе
   useEffect(() => {
@@ -217,6 +218,28 @@ export default function LectureReports({ member, isStaff }) {
                       </div>
                     </div>
                     <div className="report-actions">
+                      <button
+                        className="btn-mini"
+                        title="Скопировать отчёт для Discord"
+                        onClick={async () => {
+                          const lines = [
+                            `**Отчёт о проведённой лекции**`,
+                            `• **Тема:** ${r.conducted || '—'}`,
+                            `• **Лектор:** ${r.lecturer || '—'}`,
+                            `• **Аудитория:** ${r.audience || '—'}`,
+                            `• **Дата:** ${r.date || fmtDate(r.createdAt)}`,
+                          ];
+                          if (r.notes) lines.push(`• **Примечания:** ${r.notes}`);
+                          lines.push(`• **Составил:** ${r.createdByName || '—'}`);
+                          try {
+                            await navigator.clipboard.writeText(lines.join('\n'));
+                            setCopiedId(r.id);
+                            setTimeout(() => setCopiedId(prev => (prev === r.id ? '' : prev)), 1600);
+                          } catch {}
+                        }}
+                      >
+                        {copiedId === r.id ? <><Check size={13} /> Скопировано</> : <><Copy size={13} /> Discord</>}
+                      </button>
                       <button className="btn-mini" onClick={() => setReportModal({ ...r, media: [...(r.media || [])] })}><Pencil size={13} /> Изменить</button>
                       <button className="btn-mini danger" onClick={() => removeReport(r.id)}><Trash2 size={13} /> Удалить</button>
                     </div>
