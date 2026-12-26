@@ -154,36 +154,33 @@ export default function LectureReports({ member, isStaff }) {
       {requests.length > 0 && (
         <>
           <div className="section-head compact" style={{ marginTop: 26 }}>
-            <h2>{staff ? 'Запросы курсантов' : 'Мои запросы'}</h2>
+            <h2>{staff ? 'Запросы курсантов' : 'Мои запросы'} <span className="count">{requests.length}</span></h2>
           </div>
-          <div className="reports-list">
+          <div className="req-cards">
             {requests.map(r => (
-              <article className="report-card" key={r.id}>
-                <div className="report-head">
-                  <div className="report-num-badge"><GraduationCap size={16} /></div>
-                  <div className="report-head-main">
-                    <h3>{r.topic}</h3>
-                    <div className="report-meta">
-                      <span><UserRound size={13} /> {r.nick}</span>
-                      <span><CalendarClock size={13} /> {r.when}</span>
-                      <span>{fmtDate(r.createdAt)}</span>
-                    </div>
-                  </div>
+              <article className={`req-card req-card--${r.status}`} key={r.id}>
+                <div className="req-card-top">
                   <span className={`pill ${r.status}`}>{REQ_STATUS[r.status] || r.status}</span>
-                  <div className="report-actions">
-                    {staff && r.status === 'pending' && (
-                      <>
-                        <button className="btn-mini" onClick={() => setRequestStatus(r.id, 'approved')}><Check size={13} /> Одобрить</button>
-                        <button className="btn-mini danger" onClick={() => setRequestStatus(r.id, 'rejected')}><X size={13} /> Отклонить</button>
-                      </>
-                    )}
-                    {staff && r.status === 'approved' && (
-                      <button className="btn-mini" onClick={() => setRequestStatus(r.id, 'done')}>Проведена</button>
-                    )}
-                    <button className="btn-mini danger" onClick={() => removeRequest(r.id)}><Trash2 size={13} /></button>
-                  </div>
+                  <span className="req-card-date">{fmtDate(r.createdAt)}</span>
                 </div>
-                {r.answer && <p className="report-notes">Ответ: {r.answer}</p>}
+                <h3 className="req-card-title">{r.topic}</h3>
+                <div className="req-card-meta">
+                  <span><UserRound size={13} /> {r.nick}</span>
+                  <span><CalendarClock size={13} /> {r.when}</span>
+                </div>
+                {r.answer && <p className="req-card-answer">{r.answer}</p>}
+                <div className="req-card-actions">
+                  {staff && r.status === 'pending' && (
+                    <>
+                      <button className="btn-mini req-btn-ok" onClick={() => setRequestStatus(r.id, 'approved')}><Check size={13} /> Одобрить</button>
+                      <button className="btn-mini danger" onClick={() => setRequestStatus(r.id, 'rejected')}><X size={13} /> Отклонить</button>
+                    </>
+                  )}
+                  {staff && r.status === 'approved' && (
+                    <button className="btn-mini req-btn-ok" onClick={() => setRequestStatus(r.id, 'done')}><Check size={13} /> Проведена</button>
+                  )}
+                  <button className="btn-mini danger req-btn-del" onClick={() => removeRequest(r.id)} title="Удалить запрос"><Trash2 size={13} /></button>
+                </div>
               </article>
             ))}
           </div>
@@ -194,7 +191,7 @@ export default function LectureReports({ member, isStaff }) {
       {staff && (
         <>
           <div className="section-head compact" style={{ marginTop: 26 }}>
-            <h2>Отчёты о проведённых лекциях</h2>
+            <h2>Отчёты о проведённых лекциях <span className="count">{reports.length}</span></h2>
           </div>
           {loading ? (
             <div className="loading-screen"><span className="spinner" /> Загрузка...</div>
@@ -204,20 +201,16 @@ export default function LectureReports({ member, isStaff }) {
               <p>Отчётов пока нет.{canCreate ? ' Нажмите «Добавить отчёт», чтобы зафиксировать лекцию.' : ''}</p>
             </div>
           ) : (
-            <div className="reports-list">
+            <div className="rep-cards">
               {reports.map(r => (
-                <article className="report-card" key={r.id}>
-                  <div className="report-head">
-                    <div className="report-num-badge"><BookOpen size={16} /></div>
-                    <div className="report-head-main">
+                <article className="rep-card" key={r.id}>
+                  <div className="rep-card-head">
+                    <div className="rep-card-badge"><BookOpen size={17} /></div>
+                    <div className="rep-card-title">
                       <h3>{r.conducted}</h3>
-                      <div className="report-meta">
-                        <span><UserRound size={13} /> {r.lecturer}</span>
-                        <span><Users size={13} /> {r.audience}</span>
-                        <span><CalendarClock size={13} /> {r.date}</span>
-                      </div>
+                      <span className="rep-card-date"><CalendarClock size={12} /> {r.date || fmtDate(r.createdAt)}</span>
                     </div>
-                    <div className="report-actions">
+                    <div className="rep-card-menu">
                       <button
                         className="btn-mini"
                         title="Скопировать отчёт для Discord"
@@ -241,14 +234,28 @@ export default function LectureReports({ member, isStaff }) {
                         {copiedId === r.id ? <><Check size={13} /> Скопировано</> : <><Copy size={13} /> Discord</>}
                       </button>
                       <button className="btn-mini" onClick={() => setReportModal({ ...r, media: [...(r.media || [])] })}><Pencil size={13} /> Изменить</button>
-                      <button className="btn-mini danger" onClick={() => removeReport(r.id)}><Trash2 size={13} /> Удалить</button>
+                      <button className="btn-mini danger" onClick={() => removeReport(r.id)}><Trash2 size={13} /></button>
                     </div>
                   </div>
-                  {r.notes && <p className="report-notes">{r.notes}</p>}
+                  <div className="rep-card-grid">
+                    <div className="rep-fact">
+                      <small>Лектор</small>
+                      <b><UserRound size={13} /> {r.lecturer || '—'}</b>
+                    </div>
+                    <div className="rep-fact">
+                      <small>Аудитория</small>
+                      <b><Users size={13} /> {r.audience || '—'}</b>
+                    </div>
+                    <div className="rep-fact">
+                      <small>Дата</small>
+                      <b><CalendarClock size={13} /> {r.date || '—'}</b>
+                    </div>
+                  </div>
+                  {r.notes && <p className="rep-card-notes">{r.notes}</p>}
                   {Array.isArray(r.media) && r.media.length > 0 && (
-                    <div className="report-media">
+                    <div className="rep-card-media">
                       {r.media.map((m, i) => (
-                        <button className="report-media-item" key={i} onClick={() => setLightbox({ media: r.media, index: i })}>
+                        <button className="rep-media-item" key={i} onClick={() => setLightbox({ media: r.media, index: i })}>
                           {m.kind === 'video' ? (
                             <>
                               <video src={m.url} muted playsInline preload="metadata" />
@@ -261,8 +268,9 @@ export default function LectureReports({ member, isStaff }) {
                       ))}
                     </div>
                   )}
-                  <div className="report-foot">
+                  <div className="rep-card-foot">
                     <small>Составил: {r.createdByName || '—'} · {fmtDate(r.createdAt)}</small>
+                    <small className="rep-card-count">Медиа: {(r.media || []).length}</small>
                   </div>
                 </article>
               ))}

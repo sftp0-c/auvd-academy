@@ -56,7 +56,7 @@ export function Card({ item, onExam, index = 0, bookmarks = [], onBookmark, onVi
       <h3>{item.title}</h3>
       <p>{item.description}</p>
 
-      {(item.body || video) && (
+      {!isExam && (item.body || video) && (
         <details open={opened} onToggle={e => {
           const isOpen = e.currentTarget.open;
           setOpened(isOpen);

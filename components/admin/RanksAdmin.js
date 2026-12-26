@@ -16,7 +16,9 @@ export default function RanksAdmin({ adminAction, reload }) {
   const [ranks, setRanks] = useState(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
-  const [tab, setTab] = useState('ranks'); // courses | ranks | ladder | activities
+  const [tab, setTab] = useState(() => { try { return localStorage.getItem('auvd-admin-ranks-tab') || 'ranks'; } catch { return 'ranks'; } }); // courses | ranks | ladder | activities
+
+  useEffect(() => { try { localStorage.setItem('auvd-admin-ranks-tab', tab); } catch {} }, [tab]);
 
   const load = async () => {
     try {

@@ -45,7 +45,18 @@ export default function AdminCenter({ data, postAction, adminAction, reload, adm
   };
 
   const allowed = TABS.filter(t => access(t.id)).map(t => t.id);
-  const [tab, setTab] = useState(allowed[0] || 'news');
+  const [tab, setTab] = useState(() => {
+    try {
+      const saved = localStorage.getItem('auvd-admin-tab') || '';
+      if (saved && allowed.includes(saved)) return saved;
+    } catch {}
+    return allowed[0] || 'news';
+  });
+
+  // запоминаем вкладку админки, чтобы не сбрасывалась при обновлении страницы
+  useEffect(() => {
+    try { localStorage.setItem('auvd-admin-tab', tab); } catch {}
+  }, [tab]);
 
   useEffect(() => {
     if (initialTab && allowed.includes(initialTab)) {

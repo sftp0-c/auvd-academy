@@ -47,6 +47,10 @@ export default function ExamModal({ examId, mode = 'exam', onClose, onDone, onPr
   const [sending, setSending] = useState(false);
   const [restoredCount, setRestoredCount] = useState(0);
   const [remainingSec, setRemainingSec] = useState(null);
+  const [qLeft, setQLeft] = useState({});          // qid -> осталось секунд
+  const [lockedQ, setLockedQ] = useState({});      // qid -> true (время на вопрос истекло)
+  const qDeadlineRef = useRef({});                 // qid -> timestamp окончания
+  const qRefs = useRef({});                        // qid -> DOM-элемент вопроса
   const [clockOffset, setClockOffset] = useState(0);
   const autoSubmittedRef = useRef(false);
   const answersRef = useRef(answers);
@@ -63,6 +67,9 @@ export default function ExamModal({ examId, mode = 'exam', onClose, onDone, onPr
     setAnswers({});
     setRestoredCount(0);
     setRemainingSec(null);
+    setQLeft({});
+    setLockedQ({});
+    qDeadlineRef.current = {};
     setError('');
     autoSubmittedRef.current = false;
 
@@ -81,7 +88,9 @@ export default function ExamModal({ examId, mode = 'exam', onClose, onDone, onPr
           const saved = loadDraft(examId, j.attemptId);
           const clean = {};
           for (const [k, v] of Object.entries(saved)) {
-            if (validIds.has(k) && Number.isInteger(Number(v))) clean[k] = Number(v);
+            if (!validIds.has(k)) continue;
+            if (Array.isArray(v)) { const arr = v.map(Number).filter(Number.isInteger); if (arr.length) clean[k] = arr; }
+            else if (Number.isInteger(Number(v))) clean[k] = Number(v);
           }
           const cnt = Object.keys(clean).length;
           if (cnt > 0) {
@@ -103,18 +112,41 @@ export default function ExamModal({ examId, mode = 'exam', onClose, onDone, onPr
 
   useEffect(() => loadExam(), [loadExam]);
 
-  const selectOption = (qid, oi) => {
+  const selectOption = (qid, oi, multi = false) => {
+    if (lockedQ[qid]) return;
     setAnswers(prev => {
-      const next = { ...prev, [qid]: oi };
+      let val;
+      if (multi) {
+        const cur = Array.isArray(prev[qid]) ? prev[qid] : (Number.isInteger(prev[qid]) ? [prev[qid]] : []);
+        val = cur.includes(oi) ? cur.filter(x => x !== oi) : [...cur, oi].sort((a, b) => a - b);
+        if (!val.length) {
+          const next = { ...prev };
+          delete next[qid];
+          if (!isTrain && exam?.attemptId) saveDraft(examId, exam.attemptId, next);
+          return next;
+        }
+      } else {
+        val = oi;
+      }
+      const next = { ...prev, [qid]: val };
       if (!isTrain && exam?.attemptId) saveDraft(examId, exam.attemptId, next);
       return next;
     });
   };
 
+  const isAnswered = q => {
+    const v = answers[q.id];
+    if (Array.isArray(v)) return v.length > 0;
+    return Number.isInteger(v);
+  };
+
   const submitExam = useCallback(async ({ force = false, timedOut = false } = {}) => {
     if (!exam || sending || result) return;
     const curAnswers = answersRef.current;
-    const cnt = Object.keys(curAnswers).length;
+    const cnt = exam.questions.filter(q => {
+      const v = curAnswers[q.id];
+      return Array.isArray(v) ? v.length > 0 : Number.isInteger(v);
+    }).length;
     if (!force && cnt !== exam.questions.length) return;
     setSending(true);
     setError('');
@@ -154,7 +186,38 @@ export default function ExamModal({ examId, mode = 'exam', onClose, onDone, onPr
     return () => clearInterval(id);
   }, [clockOffset, exam, isTrain, result, submitExam]);
 
-  const answered = Object.keys(answers).length;
+  // Таймер на вопрос: отсчёт стартует, когда вопрос впервые появляется на экране
+  const perQuestionSec = Number(exam?.spec?.questionTimeSec || exam?.questionTimeSec || 0);
+  useEffect(() => {
+    if (!perQuestionSec || !exam?.questions?.length || result) return undefined;
+    const obs = new IntersectionObserver(entries => {
+      for (const en of entries) {
+        if (!en.isIntersecting) continue;
+        const qid = en.target.getAttribute('data-qid');
+        if (!qid || qDeadlineRef.current[qid]) continue;
+        qDeadlineRef.current[qid] = Date.now() + perQuestionSec * 1000;
+      }
+    }, { threshold: 0.35 });
+    for (const q of exam.questions) {
+      const el = qRefs.current[q.id];
+      if (el) obs.observe(el);
+    }
+    const iv = setInterval(() => {
+      const now = Date.now();
+      const nextLeft = {};
+      let newLock = null;
+      for (const [qid, dl] of Object.entries(qDeadlineRef.current)) {
+        const left = Math.max(0, Math.ceil((dl - now) / 1000));
+        nextLeft[qid] = left;
+        if (left <= 0 && !lockedQ[qid]) { newLock = newLock || { ...lockedQ }; newLock[qid] = true; }
+      }
+      setQLeft(nextLeft);
+      if (newLock) setLockedQ(newLock);
+    }, 500);
+    return () => { obs.disconnect(); clearInterval(iv); };
+  }, [perQuestionSec, exam?.questions, result, lockedQ]);
+
+  const answered = exam?.questions ? exam.questions.filter(isAnswered).length : 0;
   const totalQ = exam?.questions?.length || 0;
   const attemptLimit = exam?.attemptLimit || 3;
   const attemptsLeft = exam?.attemptsLeft ?? Math.max(0, attemptLimit - (exam?.attempts || 0));
@@ -233,7 +296,7 @@ export default function ExamModal({ examId, mode = 'exam', onClose, onDone, onPr
                     type="button"
                     className="mini-link"
                     onClick={() => {
-                      const first = exam.questions.findIndex(q => !(q.id in answers));
+                      const first = exam.questions.findIndex(q => !isAnswered(q));
                       if (first >= 0) {
                         const el = document.getElementById('exam-q-' + first);
                         el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -251,12 +314,12 @@ export default function ExamModal({ examId, mode = 'exam', onClose, onDone, onPr
                     <button
                       key={q.id}
                       type="button"
-                      className={`exam-nav-btn ${q.id in answers ? 'is-answered' : ''}`}
+                      className={`exam-nav-btn ${isAnswered(q) ? 'is-answered' : ''}`}
                       onClick={() => {
                         const el = document.getElementById('exam-q-' + idx);
                         el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                       }}
-                      title={`Вопрос ${idx + 1}${q.id in answers ? ' (отвечен)' : ''}`}
+                      title={`Вопрос ${idx + 1}${isAnswered(q) ? ' (отвечен)' : ''}`}
                     >
                       {idx + 1}
                     </button>
@@ -266,25 +329,46 @@ export default function ExamModal({ examId, mode = 'exam', onClose, onDone, onPr
             </div>
 
             <div className="exam-questions">
-              {exam.questions.map((q, idx) => (
-                <fieldset id={`exam-q-${idx}`} className="exam-question" key={q.id}>
+              {exam.questions.map((q, idx) => {
+                const sel = Array.isArray(answers[q.id]) ? answers[q.id] : (Number.isInteger(answers[q.id]) ? [answers[q.id]] : []);
+                return (
+                <fieldset
+                  id={`exam-q-${idx}`}
+                  data-qid={q.id}
+                  ref={el => { if (el) qRefs.current[q.id] = el; }}
+                  className={`exam-question ${lockedQ[q.id] ? 'is-locked' : ''}`}
+                  key={q.id}
+                >
                   <legend>
                     <span>{String(idx + 1).padStart(2, '0')}</span>
                     {q.text}
+                    {q.multi && <em className="exam-multi-tag">несколько ответов</em>}
+                    {perQuestionSec > 0 && qLeft[q.id] !== undefined && (
+                      <em className={`exam-q-timer ${qLeft[q.id] <= 10 ? 'is-warn' : ''}`}>
+                        <Clock3 size={12} /> {fmtCountdown(qLeft[q.id])}
+                      </em>
+                    )}
                   </legend>
+                  {lockedQ[q.id] && <div className="exam-q-locked">Время на этот вопрос истекло — ответ заблокирован.</div>}
+                  {q.image && (
+                    <div className="exam-q-image">
+                      <img src={q.image} alt="" loading="lazy" />
+                    </div>
+                  )}
                   {q.options.map((opt, oi) => (
-                    <label key={oi} className={answers[q.id] === oi ? 'selected' : ''}>
+                    <label key={oi} className={sel.includes(oi) ? 'selected' : ''}>
                       <input
-                        type="radio"
+                        type={q.multi ? 'checkbox' : 'radio'}
                         name={q.id}
-                        checked={answers[q.id] === oi}
-                        onChange={() => selectOption(q.id, oi)}
+                        checked={sel.includes(oi)}
+                        disabled={!!lockedQ[q.id]}
+                        onChange={() => selectOption(q.id, oi, Boolean(q.multi))}
                       />
                       {opt}
                     </label>
                   ))}
                 </fieldset>
-              ))}
+              );})}
             </div>
 
             <div className="exam-actions">

@@ -138,18 +138,18 @@ export default function Tour({ role, open, onClose, onGo, onFinish, busy }) {
   } : null;
 
   // позиция подсказки
-  const cardW = Math.min(360, vw - 24);
-  let cardStyle = { position: 'fixed', zIndex: 121, width: cardW, left: (vw - cardW) / 2, top: '50%', transform: 'translateY(-50%)' };
+  const cardW = Math.min(480, vw - 24);
+  let cardStyle = { position: 'fixed', zIndex: 121, width: cardW, left: (vw - cardW) / 2, top: 84 };
   if (rect) {
     const spaceRight = vw - rect.right;
     const spaceLeft = rect.left;
     const spaceBelow = window.innerHeight - rect.bottom;
-    const cardH = 220;
+    const cardH = 250;
     if (spaceRight > cardW + 30) {
-      cardStyle = { position: 'fixed', zIndex: 121, width: cardW, left: rect.right + 18, top: Math.max(16, Math.min(rect.top - 20, window.innerHeight - cardH - 16)) };
+      cardStyle = { position: 'fixed', zIndex: 121, width: cardW, left: rect.right + 18, top: Math.max(16, Math.min(rect.top - 30, window.innerHeight - cardH - 16)) };
     } else if (spaceLeft > cardW + 30) {
-      cardStyle = { position: 'fixed', zIndex: 121, width: cardW, left: rect.left - cardW - 18, top: Math.max(16, Math.min(rect.top - 20, window.innerHeight - cardH - 16)) };
-    } else if (spaceBelow > 190) {
+      cardStyle = { position: 'fixed', zIndex: 121, width: cardW, left: rect.left - cardW - 18, top: Math.max(16, Math.min(rect.top - 30, window.innerHeight - cardH - 16)) };
+    } else if (spaceBelow > 220) {
       cardStyle = { position: 'fixed', zIndex: 121, width: cardW, left: Math.max(12, Math.min(rect.left, vw - cardW - 12)), top: rect.bottom + 16 };
     } else {
       cardStyle = { position: 'fixed', zIndex: 121, width: cardW, left: Math.max(12, Math.min(rect.left, vw - cardW - 12)), top: Math.max(16, rect.top - cardH - 16) };

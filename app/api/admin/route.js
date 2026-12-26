@@ -218,6 +218,8 @@ export async function POST(request) {
     const retryRaw = body.retryDelayMin;
     const retryDelayMin = Number.isFinite(Number(retryRaw)) ? Math.max(0, Math.min(1440, Math.round(Number(retryRaw)))) : 60;
     const passPercent = Math.max(0, Math.min(100, Math.round(Number(body.passPercent) || 0)));
+    const questionTimeSec = Math.max(0, Math.min(600, Math.round(Number(body.questionTimeSec) || 0)));
+    const topics = Array.isArray(body.topics) ? body.topics.map(t => str(t, 80).trim()).filter(Boolean).slice(0, 40) : undefined;
     if (body.id) {
       const ex = db.exams.find(e => e.spec.id === body.id);
       if (!ex) return err('Экзамен не найден', 404);
@@ -228,6 +230,8 @@ export async function POST(request) {
       ex.spec.attemptLimit = attemptLimit;
       ex.spec.retryDelayMin = retryDelayMin;
       ex.spec.passPercent = passPercent;
+      ex.spec.questionTimeSec = questionTimeSec;
+      if (topics) ex.spec.topics = topics;
       ex.spec.maxScore = ex.questions.length;
       // синхронизируем карточку экзамена в материалах (название / доступ / публикация)
       const card = db.content.find(c => c.id === ex.spec.id || (c.type === 'exam' && c.url === ex.spec.id));
@@ -241,7 +245,7 @@ export async function POST(request) {
       audit(db, user, 'exam:edit', title);
     } else {
       const id = 'exam-' + uid().slice(0, 8);
-      db.exams.push({ spec: { id, title, maxScore: 0, minScore, timeLimitMin, questionCount, attemptLimit, retryDelayMin, passPercent }, questions: [] });
+      db.exams.push({ spec: { id, title, maxScore: 0, minScore, timeLimitMin, questionCount, attemptLimit, retryDelayMin, passPercent, questionTimeSec, topics: topics || [] }, questions: [] });
       // создаём карточку в материалах, чтобы экзамен появился в разделе «Экзамены»
       const access = ACCESS_VALUES.includes(body.access) ? body.access : 'cadet';
       db.content.push({
@@ -283,19 +287,28 @@ export async function POST(request) {
     if (!ex) return err('Экзамен не найден', 404);
     const text = str(body.text, 2000).trim();
     const options = Array.isArray(body.options) ? body.options.map(o => str(o, 500).trim()).filter(Boolean) : [];
-    const answer = Number(body.answer);
+    const multi = Boolean(body.multi);
+    let answers = Array.isArray(body.answers) ? body.answers.map(Number).filter(n => Number.isInteger(n)) : [];
+    let answer = Number(body.answer);
+    if (!multi && Number.isInteger(answer) && !answers.length) answers = [answer];
+    answers = [...new Set(answers)].filter(n => n >= 0 && n < options.length).sort((a, b) => a - b);
     if (!text) return err('Введите вопрос');
     if (options.length < 2) return err('Нужно минимум 2 варианта ответа');
-    if (!Number.isInteger(answer) || answer < 0 || answer >= options.length) return err('Укажите правильный вариант');
+    if (!answers.length) return err('Укажите хотя бы один правильный вариант');
+    if (!multi && answers.length !== 1) return err('Для обычного вопроса выберите ровно один правильный вариант');
+    if (multi && answers.length < 1) return err('Выберите правильные варианты');
+    answer = answers[0];
     const explanation = str(body.explanation, 2000).trim();
+    const image = str(body.image, 500).trim();
+    const topic = str(body.topic, 80).trim();
     if (body.id) {
       const q = ex.questions.find(x => x.id === body.id);
       if (!q) return err('Вопрос не найден', 404);
-      Object.assign(q, { text, options, answer, explanation });
+      Object.assign(q, { text, options, answer, answers, multi, explanation, image, topic });
       audit(db, user, 'exam:question:edit', `${ex.spec.title}: ${text.slice(0, 40)}`);
     } else {
       const qid = 'q' + uid().slice(0, 8);
-      ex.questions.push({ id: qid, text, options, answer, explanation });
+      ex.questions.push({ id: qid, text, options, answer, answers, multi, explanation, image, topic });
       audit(db, user, 'exam:question:create', `${ex.spec.title}: ${text.slice(0, 40)}`);
     }
     saveDb(db);
@@ -327,9 +340,14 @@ export async function POST(request) {
     for (const q of questions) {
       const text = str(q.text, 2000).trim();
       const options = Array.isArray(q.options) ? q.options.map(o => str(o, 500).trim()).filter(Boolean) : [];
-      const answer = Number(q.answer);
-      if (!text || options.length < 2 || !Number.isInteger(answer) || answer < 0 || answer >= options.length) continue;
-      clean.push({ id: q.id || 'q' + uid().slice(0, 8), text, options, answer, explanation: str(q.explanation, 2000) });
+      const rawAnswers = Array.isArray(q.answers) && q.answers.length ? q.answers : [Number(q.answer)];
+      const answers = [...new Set(rawAnswers.map(Number).filter(n => Number.isInteger(n) && n >= 0 && n < options.length))].sort((a, b) => a - b);
+      if (!text || options.length < 2 || !answers.length) continue;
+      const multi = Boolean(q.multi) || answers.length > 1;
+      clean.push({
+        id: q.id || 'q' + uid().slice(0, 8), text, options, answer: answers[0], answers, multi,
+        explanation: str(q.explanation, 2000), image: str(q.image, 500).trim(), topic: str(q.topic, 80).trim(),
+      });
     }
     if (!clean.length) return err('В файле нет корректных вопросов');
     ex.questions = clean;

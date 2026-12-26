@@ -6,9 +6,9 @@ import {
   ArrowRight, Bell, BookMarked, BookOpen, BrainCircuit, CalendarDays,
   ClipboardCheck, FileSpreadsheet, FileText, GraduationCap, LayoutDashboard,
   LogOut, Map as MapIcon, Medal, Menu, Moon, Radio, Scale, Search, Settings2, Shield, Sparkles, Sun, Target,
-  UserCheck, X,
+  UserCheck, Vote, WifiOff, X,
 } from 'lucide-react';
-import { apiFetch } from '@/lib/basePath';
+import { apiFetch, withBase } from '@/lib/basePath';
 import { buildDeepPath } from '@/lib/deepLinks';
 import KnowledgeBase from '@/components/KnowledgeBase';
 import AtlasChat from '@/components/AtlasChat';
@@ -31,6 +31,8 @@ import DossierTab from '@/components/DossierTab';
 import FloatingTimer from '@/components/FloatingTimer';
 import Tour from '@/components/Tour';
 import MapTab from '@/components/MapTab';
+import PollsTab from '@/components/PollsTab';
+import PushToggle, { ensureServiceWorker } from '@/components/PushToggle';
 import { ROLE_LABELS, SearchBox, SectionHead, fmtDate, fmtDuration, initials } from '@/components/ui';
 
 const NAV = [
@@ -44,6 +46,7 @@ const NAV = [
   { id: 'requests', label: 'Заявки на курсы', icon: GraduationCap },
   { id: 'reports', label: 'Отчёты о лекциях', icon: FileSpreadsheet },
   { id: 'events', label: 'Календарь сборов', icon: CalendarDays },
+  { id: 'polls', label: 'Опросы', icon: Vote },
   { id: 'ranks', label: 'Повышения и баллы', icon: Medal },
   { id: 'dossier', label: 'Досье состава', icon: UserCheck, staff: true },
   { id: 'interviews', label: 'Обзвоны', icon: Radio, staff: true },
@@ -87,6 +90,9 @@ export default function AcademyApp() {
   const [dossierMemberId, setDossierMemberId] = useState(null);
   const [notifOpen, setNotifOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
+  const [liveAt, setLiveAt] = useState(Date.now());
+  const [offline, setOffline] = useState(false);
+  const [pollId, setPollId] = useState(null);
   const [adminTab, setAdminTab] = useState('');
   const [tabPulse, setTabPulse] = useState(0);
 
@@ -167,6 +173,56 @@ export default function AcademyApp() {
     return () => clearInterval(id);
   }, [data?.member?.id, examId, load]);
 
+  // Живое автообновление: SSE-поток /api/live сообщает об изменении базы -> тихо перезагружаем данные.
+  useEffect(() => {
+    if (!data?.member || typeof window === 'undefined' || typeof EventSource === 'undefined') return undefined;
+    let es = null;
+    let reconnectTimer = null;
+    let disposed = false;
+    let pending = null;
+
+    const connect = () => {
+      if (disposed) return;
+      try {
+        es = new EventSource(withBase('/api/live'));
+        es.addEventListener('hello', () => setLiveAt(Date.now()));
+        es.addEventListener('change', () => {
+          setLiveAt(Date.now());
+          if (pending) clearTimeout(pending);
+          pending = setTimeout(() => {
+            if (document.visibilityState !== 'visible') return;
+            if (examId) return; // не мешаем прохождению теста
+            load();
+          }, 700);
+        });
+        es.onerror = () => {
+          try { es.close(); } catch {}
+          es = null;
+          if (!disposed) reconnectTimer = setTimeout(connect, 8000);
+        };
+      } catch {}
+    };
+    connect();
+    return () => {
+      disposed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (pending) clearTimeout(pending);
+      try { es?.close(); } catch {}
+    };
+  }, [data?.member?.id, examId, load]);
+
+  // Офлайн-режим и регистрация service worker (push + офлайн-кэш шпаргалки/БЗ)
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    ensureServiceWorker();
+    const on = () => setOffline(false);
+    const off = () => setOffline(true);
+    setOffline(navigator.onLine === false);
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
+  }, []);
+
   const syncUrl = useCallback((params, replace = true) => {
     if (typeof window === 'undefined') return;
     try {
@@ -202,6 +258,8 @@ export default function AcademyApp() {
       setRequestId(sp.get('id'));
     } else if (qTab === 'events' && sp.get('id')) {
       setEventId(sp.get('id'));
+    } else if (qTab === 'polls' && sp.get('id')) {
+      setPollId(sp.get('id'));
     } else if ((qTab === 'lectures' || qTab === 'materials') && sp.get('id')) {
       setHighlightContentId(sp.get('id'));
     }
@@ -361,6 +419,12 @@ export default function AcademyApp() {
       setEventId(eid);
       setTab('events');
       syncUrl({ tab: 'events', id: eid }, false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else if (link.startsWith('polls:')) {
+      const pid = link.slice('polls:'.length);
+      setPollId(pid);
+      setTab('polls');
+      syncUrl({ tab: 'polls', id: pid }, false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
@@ -539,7 +603,8 @@ export default function AcademyApp() {
             </div>
 
             <div className="top-right">
-              <span className="tag"><span className="pulse" />ТАГАНСКИЙ</span>
+              {offline && <span className="offline-chip" title="Нет соединения — показаны сохранённые данные"><WifiOff size={13} /> Офлайн</span>}
+              <span className="tag" title="Данные обновляются автоматически"><span className="pulse" />ТАГАНСКИЙ</span>
               <button className="ghost-btn gs-trigger" type="button" data-tour="topbar-search" onClick={() => setGsOpen(true)} title="Поиск (Ctrl+K)">
                 <Search size={15} /> <span className="gs-trigger-label">Поиск</span> <kbd className="gs-trigger-kbd">Ctrl K</kbd>
               </button>
@@ -568,6 +633,7 @@ export default function AcademyApp() {
                   {unreadCount > 0 && <span className="notif-dot">{unreadCount}</span>}
                 </button>
               )}
+              {member && <span className="push-mini-wrap"><PushToggle member={member} compact /></span>}
               <button className="ghost-btn" type="button" onClick={() => setTeaser(true)} title="Вступительный тизер">
                 ▶ <span className="hide-mobile">Тизер</span>
               </button>
@@ -715,6 +781,15 @@ export default function AcademyApp() {
               />
             )}
 
+            {tab === 'polls' && (
+              <PollsTab
+                member={member}
+                staff={staff}
+                initialPollId={pollId}
+                onConsumeInitial={() => setPollId(null)}
+              />
+            )}
+
             {tab === 'ranks' && <RanksTab member={member} isStaff={staff} />}
 
             {tab === 'dossier' && staff && (
@@ -779,6 +854,24 @@ export default function AcademyApp() {
             )}
 
             </div>
+
+            {/* Мобильная нижняя навигация */}
+            <nav className="mobile-nav" aria-label="Быстрая навигация">
+              {[
+                ['home', 'Главная', LayoutDashboard],
+                ['lectures', 'Лекции', BookOpen],
+                ['exams', 'Экзамены', ClipboardCheck],
+                ['cheat', 'НПА', BookMarked],
+                ['atlas', 'Атлас', BrainCircuit],
+                [member ? 'profile' : 'kb', member ? 'Профиль' : 'База', member ? Target : Scale],
+              ].map(([id, label, Icon]) => (
+                <button key={id} className={`mnav-item ${tab === id ? 'is-active' : ''}`} onClick={() => go(id)}>
+                  <Icon size={19} />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </nav>
+
             <footer className="footer">
               <span><Shield size={13} /> АУВД · ТАГАНСКИЙ ОКРУГ</span>
               <span>{data?.settings?.footerNote || 'Учебный проект RMRP · 2026'}</span>

@@ -11,6 +11,7 @@ export default function manifest() {
     background_color: '#0f172a',
     theme_color: '#0f172a',
     lang: 'ru',
+    prefer_related_applications: false,
     icons: [
       {
         src: `${bp}/icon.svg`,

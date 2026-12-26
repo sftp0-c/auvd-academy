@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ArrowRight, BookOpen, Bookmark, ChevronRight, ClipboardCheck, KeyRound, LogOut, Monitor, Sparkles, Trophy } from 'lucide-react';
 import { apiFetch } from '@/lib/basePath';
 import { ROLE_LABELS, SectionHead, fmtDate, fmtDateTime, fmtDuration, initials } from './ui';
+import PushToggle from './PushToggle';
 
 export default function ProfileTab({ data, go, reload, onStartTour }) {
   const member = data.member;
@@ -180,6 +181,10 @@ export default function ProfileTab({ data, go, reload, onStartTour }) {
                 )}
               </div>
             )) : <div className="empty">Закладок пока нет. Добавляйте документы из базы знаний и материалы.</div>}
+          </div>
+
+          <div style={{ marginTop: 18 }}>
+            <PushToggle member={member} />
           </div>
 
           <div className="panel" style={{ marginTop: 18 }} data-tour="tour-restart">

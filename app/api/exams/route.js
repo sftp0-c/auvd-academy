@@ -22,6 +22,22 @@ function getState(db, userId, examId) {
   return db.examState[key];
 }
 
+function correctIndexes(q) {
+  if (Array.isArray(q.answers) && q.answers.length) return q.answers.map(Number).filter(Number.isInteger);
+  return [Number(q.answer) || 0];
+}
+function isMulti(q) { return Boolean(q.multi) || correctIndexes(q).length > 1; }
+function normGiven(v) {
+  if (Array.isArray(v)) return v.map(Number).filter(Number.isInteger);
+  if (v === null || v === undefined || v === '') return [];
+  const n = Number(v);
+  return Number.isInteger(n) ? [n] : [];
+}
+function sameSet(a, b) {
+  const sa = [...new Set(a)].sort((x, y) => x - y).join(',');
+  const sb = [...new Set(b)].sort((x, y) => x - y).join(',');
+  return sa === sb;
+}
 function shuffle(arr) {
   const a = [...arr];
   for (let i = a.length - 1; i > 0; i--) {
@@ -40,12 +56,13 @@ function examSettings(exam) {
   const retryMin = Number.isFinite(Number(spec.retryDelayMin)) ? Math.max(0, Math.min(24 * 60, Math.round(Number(spec.retryDelayMin)))) : DEFAULT_RETRY_DELAY_MIN;
   const retryDelay = retryMin * 60 * 1000;
   const timeLimitMin = Math.max(0, Math.round(Number(spec.timeLimitMin) || 0));
+  const questionTimeSec = Math.max(0, Math.min(600, Math.round(Number(spec.questionTimeSec) || 0)));
   const passPercent = Math.max(0, Math.min(100, Math.round(Number(spec.passPercent) || 0)));
   // порог: если задан процент — считаем от количества вопросов в билете; иначе — minScore (старое поведение)
   const minScore = passPercent > 0
     ? Math.max(1, Math.ceil((questionCount * passPercent) / 100))
     : Math.max(0, Math.min(questionCount, Math.round(Number(spec.minScore) || 0)));
-  return { total, questionCount, attemptLimit, retryDelay, retryMin, timeLimitMin, passPercent, minScore };
+  return { total, questionCount, attemptLimit, retryDelay, retryMin, timeLimitMin, questionTimeSec, passPercent, minScore };
 }
 
 function makeAttempt(db, userId, exam, cfg) {
@@ -59,9 +76,10 @@ function makeAttempt(db, userId, exam, cfg) {
     if (!q) continue;
     const idx = shuffle(q.options.map((_, i) => i));
     optionMaps[id] = idx;
-    answerKey[id] = idx.indexOf(q.answer);
+    answerKey[id] = correctIndexes(q).map(orig => idx.indexOf(orig)).filter(i => i >= 0);
   }
-  const session = { id: uid(), qOrder: picked, optionMaps, answerKey, createdAt: Date.now(), questionCount: picked.length };
+  const session = { id: uid(), qOrder: picked, optionMaps, answerKey, createdAt: Date.now(), questionCount: picked.length, multi: {} };
+  for (const id of picked) { const q = byId[id]; if (q) session.multi[id] = isMulti(q); }
   db.attemptSessions = db.attemptSessions || {};
   db.attemptSessions[stateKey(userId, exam.spec.id)] = session;
   return session;
@@ -118,7 +136,7 @@ export async function GET(request) {
       const idx = shuffle(q.options.map((_, i) => i));
       optionMaps[q.id] = idx;
       answerKey[q.id] = idx.indexOf(q.answer);
-      return { id: q.id, text: q.text, options: idx.map(i => q.options[i]) };
+      return { id: q.id, text: q.text, options: idx.map(i => q.options[i]), multi: isMulti(q), image: q.image || '' };
     });
     pruneTrainSessions(db, now);
     const trainId = uid();
@@ -159,6 +177,7 @@ export async function GET(request) {
     poolSize: cfg.total,
     passPercent: cfg.passPercent,
     retryDelayMin: cfg.retryMin,
+    questionTimeSec: cfg.questionTimeSec,
     serverNow: now,
   };
 
@@ -180,6 +199,8 @@ export async function GET(request) {
       id: q.id,
       text: q.text,
       options: (session.optionMaps[q.id] || q.options.map((_, i) => i)).map(i => q.options[i]),
+      multi: isMulti(q),
+      image: q.image || '',
     }));
 
   return NextResponse.json({
@@ -227,12 +248,12 @@ export async function POST(request) {
       if (!q) continue;
       const optMap = tSession.optionMaps?.[qid] || q.options.map((_, i) => i);
       const rendered = optMap.map(i => q.options[i]);
-      const correctIdx = Number(tSession.answerKey[qid]);
-      const hasGiven = qid in answers && answers[qid] !== null && answers[qid] !== undefined;
-      const givenIdx = hasGiven ? Number(answers[qid]) : -1;
-      const ok = Number.isInteger(givenIdx) && givenIdx === correctIdx;
-      const givenText = Number.isInteger(givenIdx) && rendered[givenIdx] !== undefined ? rendered[givenIdx] : 'Не выбран';
-      const correctText = rendered[correctIdx] ?? '';
+      const rawKey = tSession.answerKey[qid];
+      const keyIdx = Array.isArray(rawKey) ? rawKey.map(Number) : [Number(rawKey)];
+      const given = normGiven(answers[qid]);
+      const ok = given.length > 0 && sameSet(given, keyIdx);
+      const givenText = given.length ? given.map(i => rendered[i] ?? '—').join(', ') : 'Не выбран';
+      const correctText = keyIdx.map(i => rendered[i] ?? '').join(', ');
       if (ok) score += 1;
       else mistakes.push({ questionId: q.id, question: q.text, givenText, correctText, explanation: q.explanation || '' });
       review.push({ questionId: q.id, question: q.text, correct: ok, givenText, correctText, explanation: q.explanation || '' });
@@ -274,10 +295,15 @@ export async function POST(request) {
   for (const q of ticketQuestions) {
     const optMap = session?.optionMaps?.[q.id] || q.options.map((_, i) => i);
     const rendered = optMap.map(i => q.options[i]);
-    const correctIdx = session && q.id in (session.answerKey || {}) ? Number(session.answerKey[q.id]) : q.answer;
-    const hasGiven = q.id in answers && answers[q.id] !== null && answers[q.id] !== undefined;
-    const givenIdx = hasGiven ? Number(answers[q.id]) : -1;
-    const ok = Number.isInteger(givenIdx) && givenIdx === correctIdx;
+    let keyIdx;
+    if (session && q.id in (session.answerKey || {})) {
+      const rawKey = session.answerKey[q.id];
+      keyIdx = Array.isArray(rawKey) ? rawKey.map(Number) : [Number(rawKey)];
+    } else {
+      keyIdx = correctIndexes(q);
+    }
+    const given = normGiven(answers[q.id]);
+    const ok = given.length > 0 && sameSet(given, keyIdx);
 
     const st = (db.questionStats[q.id] = db.questionStats[q.id] || { examId: exam.spec.id, asked: 0, wrong: 0 });
     st.examId = exam.spec.id;
@@ -290,8 +316,8 @@ export async function POST(request) {
       mistakes.push({
         questionId: q.id,
         question: q.text,
-        givenText: Number.isInteger(givenIdx) && rendered[givenIdx] !== undefined ? rendered[givenIdx] : 'Не выбран',
-        correctText: rendered[correctIdx] ?? '',
+        givenText: given.length ? given.map(i => rendered[i] ?? '—').join(', ') : 'Не выбран',
+        correctText: keyIdx.map(i => rendered[i] ?? '').join(', '),
         explanation: q.explanation || '',
       });
     }

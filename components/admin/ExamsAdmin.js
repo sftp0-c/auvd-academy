@@ -5,15 +5,17 @@ import { Check, Copy, Filter, Pencil, Plus, Save, Trash2, Upload, X } from 'luci
 import { apiFetch } from '@/lib/basePath';
 import { ACCESS_OPTIONS, accessLabel } from './constants';
 
-const EMPTY_Q = { id: '', text: '', options: ['', '', '', ''], answer: 0, explanation: '' };
+const EMPTY_Q = { id: '', text: '', options: ['', '', '', ''], answer: 0, answers: [0], multi: false, explanation: '', image: '', topic: '' };
 const EMPTY_EXAM = {
   id: '', title: '', description: '', minScore: 0, timeLimitMin: 0, questionCount: 0,
   attemptLimit: 3, retryDelayMin: 60, passPercent: 90, access: 'cadet', published: true,
+  questionTimeSec: 0, topics: [],
 };
 
 export default function ExamsAdmin({ adminAction, reload }) {
   const [exams, setExams] = useState([]);
-  const [selected, setSelected] = useState(null);
+  const [selected, setSelected] = useState(() => { try { return localStorage.getItem('auvd-admin-exam') || null; } catch { return null; } });
+  useEffect(() => { try { if (selected) localStorage.setItem('auvd-admin-exam', selected); } catch {} }, [selected]);
   const [qForm, setQForm] = useState(EMPTY_Q);
   const [examForm, setExamForm] = useState(EMPTY_EXAM);
   const [importJson, setImportJson] = useState('');
@@ -57,6 +59,8 @@ export default function ExamsAdmin({ adminAction, reload }) {
       passPercent: Number(s.passPercent) || 0,
       access: s.access || 'cadet',
       published: s.published !== false,
+      questionTimeSec: Number(s.questionTimeSec) || 0,
+      topics: Array.isArray(s.topics) ? [...s.topics] : [],
     });
     setError('');
   };
@@ -65,9 +69,14 @@ export default function ExamsAdmin({ adminAction, reload }) {
     if (!current) return;
     setError('');
     setBusy(true);
+    const answers = qForm.multi
+      ? (qForm.answers || []).filter(i => i >= 0 && i < qForm.options.length)
+      : [qForm.answer];
     const res = await adminAction('exam:question:save', {
       examId: current.spec.id, id: qForm.id || undefined,
-      text: qForm.text, options: qForm.options, answer: qForm.answer, explanation: qForm.explanation,
+      text: qForm.text, options: qForm.options, answer: answers[0] ?? 0, answers,
+      multi: !!qForm.multi, explanation: qForm.explanation,
+      image: qForm.image || '', topic: qForm.topic || '',
     }, true);
     setBusy(false);
     if (res?.ok) {
@@ -92,6 +101,8 @@ export default function ExamsAdmin({ adminAction, reload }) {
       passPercent: examForm.passPercent,
       access: examForm.access,
       published: examForm.published,
+      questionTimeSec: Number(examForm.questionTimeSec) || 0,
+      topics: (examForm.topics || []).map(t => String(t).trim()).filter(Boolean),
     }, true);
     setBusy(false);
     if (!res?.ok) { setError(res?.error || 'Ошибка сохранения'); return; }
@@ -181,6 +192,14 @@ export default function ExamsAdmin({ adminAction, reload }) {
                 Опубликован для курсантов
               </label>
             </div>
+            <div className="form-grid">
+              <label className="field">Время на вопрос (сек) <small>0 — без ограничения</small>
+                <input type="number" min="0" max="600" value={examForm.questionTimeSec || 0} onChange={e => setExamForm({ ...examForm, questionTimeSec: Number(e.target.value) })} />
+              </label>
+              <label className="field">Темы экзамена <small>Через запятую (показываются в описании)</small>
+                <input value={(examForm.topics || []).join(', ')} onChange={e => setExamForm({ ...examForm, topics: e.target.value.split(',').map(t => t.trim()).filter(Boolean) })} placeholder="Начало службы, Законодательство" />
+              </label>
+            </div>
             <div className="exam-calc">
               Итог: билет <b>{effCount || '—'}</b> вопр. · зачёт от <b>{effMin || '—'}</b> правильных
             </div>
@@ -214,14 +233,17 @@ export default function ExamsAdmin({ adminAction, reload }) {
                   <span className="q-edit-num">{q.idx + 1}</span>
                   <span className="q-edit-text">
                     {q.text.slice(0, 90)}
+                    {q.multi && <em className="q-multi-tag"> · несколько ответов</em>}
+                    {q.topic && <em> · {q.topic}</em>}
+                    {q.image && <em> · с картинкой</em>}
                     {q.stats?.asked > 0 && (
                       <em className={q.stats.wrongPct >= 40 ? 'hard-badge' : ''}>
                         {' '}· ошибок {q.stats.wrong}/{q.stats.asked} ({q.stats.wrongPct}%)
                       </em>
                     )}
                   </span>
-                  <button className="btn-mini" title="Дублировать" onClick={() => setQForm({ id: '', text: q.text + ' (копия)', options: [...q.options], answer: q.answer, explanation: q.explanation || '' })}><Copy size={13} /></button>
-                  <button className="btn-mini" onClick={() => setQForm({ id: q.id, text: q.text, options: [...q.options], answer: q.answer, explanation: q.explanation || '' })}><Pencil size={13} /></button>
+                  <button className="btn-mini" title="Дублировать" onClick={() => setQForm({ id: '', text: q.text + ' (копия)', options: [...q.options], answer: q.answer, answers: [...(q.answers || [q.answer])], multi: !!q.multi, explanation: q.explanation || '', image: q.image || '', topic: q.topic || '' })}><Copy size={13} /></button>
+                  <button className="btn-mini" onClick={() => setQForm({ id: q.id, text: q.text, options: [...q.options], answer: q.answer, answers: [...(q.answers || [q.answer])], multi: !!q.multi, explanation: q.explanation || '', image: q.image || '', topic: q.topic || '' })}><Pencil size={13} /></button>
                   <button className="btn-mini danger" onClick={async () => { if (confirm('Удалить вопрос?')) { await adminAction('exam:question:delete', { examId: current.spec.id, id: q.id }); await load(); await reload(); } }}><Trash2 size={13} /></button>
                 </div>
               ))}
@@ -234,16 +256,47 @@ export default function ExamsAdmin({ adminAction, reload }) {
           <div className="panel">
             <h2>{qForm.id ? 'Редактировать вопрос' : qForm.text.endsWith('(копия)') ? 'Новый вопрос (копия)' : 'Новый вопрос'}</h2>
             <label className="field">Текст вопроса<textarea rows={2} value={qForm.text} onChange={e => setQForm({ ...qForm, text: e.target.value })} /></label>
-            {qForm.options.map((o, i) => (
-              <label className="field" key={i}>
-                Вариант {i + 1}
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <input type="radio" name="correct" checked={qForm.answer === i} onChange={() => setQForm({ ...qForm, answer: i })} style={{ flex: 'none' }} />
-                  <input value={o} onChange={e => setQForm({ ...qForm, options: qForm.options.map((x, k) => k === i ? e.target.value : x) })} placeholder={`Вариант ${i + 1}`} />
-                  {qForm.options.length > 2 && <button className="btn-mini danger" onClick={() => { const opts = qForm.options.filter((_, k) => k !== i); const ans = qForm.answer === i ? 0 : (qForm.answer > i ? qForm.answer - 1 : qForm.answer); setQForm({ ...qForm, options: opts, answer: ans }); }}><X size={12} /></button>}
-                </div>
+            <div className="form-grid">
+              <label className="field">Тема / категория <small>Необязательно</small>
+                <input value={qForm.topic || ''} onChange={e => setQForm({ ...qForm, topic: e.target.value })} placeholder="Например: Законодательство" maxLength={80} />
               </label>
-            ))}
+              <label className="field" style={{ display: 'flex', alignItems: 'center', gap: 8, paddingTop: 22 }}>
+                <input type="checkbox" checked={!!qForm.multi} onChange={e => {
+                  const multi = e.target.checked;
+                  setQForm({ ...qForm, multi, answers: multi ? (qForm.answers?.length ? qForm.answers : [qForm.answer]) : [qForm.answer] });
+                }} />
+                Несколько правильных ответов
+              </label>
+            </div>
+            <label className="field">Картинка к вопросу (URL) <small>Необязательно — показывается в билете и тренировке</small>
+              <input value={qForm.image || ''} onChange={e => setQForm({ ...qForm, image: e.target.value })} placeholder="/uploads/... или https://..." />
+            </label>
+            {qForm.image && <div className="exam-q-image exam-q-image--preview"><img src={qForm.image} alt="" /></div>}
+            {qForm.options.map((o, i) => {
+              const isAns = qForm.multi ? (qForm.answers || []).includes(i) : qForm.answer === i;
+              const toggleAns = () => {
+                if (!qForm.multi) { setQForm({ ...qForm, answer: i, answers: [i] }); return; }
+                const cur = qForm.answers || [];
+                const next = cur.includes(i) ? cur.filter(x => x !== i) : [...cur, i].sort((a, b) => a - b);
+                setQForm({ ...qForm, answers: next, answer: next[0] ?? 0 });
+              };
+              return (
+                <label className="field" key={i}>
+                  Вариант {i + 1} {isAns && <em className="q-correct-tag">правильный</em>}
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <input type={qForm.multi ? 'checkbox' : 'radio'} name="correct" checked={isAns} onChange={toggleAns} style={{ flex: 'none' }} />
+                    <input value={o} onChange={e => setQForm({ ...qForm, options: qForm.options.map((x, k) => k === i ? e.target.value : x) })} placeholder={`Вариант ${i + 1}`} />
+                    {qForm.options.length > 2 && <button className="btn-mini danger" onClick={() => {
+                      const opts = qForm.options.filter((_, k) => k !== i);
+                      const mapIdx = idx => idx === i ? -1 : (idx > i ? idx - 1 : idx);
+                      const nextAnswers = (qForm.answers || []).map(mapIdx).filter(x => x >= 0);
+                      const ans = mapIdx(qForm.answer) >= 0 ? mapIdx(qForm.answer) : (nextAnswers[0] ?? 0);
+                      setQForm({ ...qForm, options: opts, answer: ans, answers: nextAnswers.length ? nextAnswers : [ans] });
+                    }}><X size={12} /></button>}
+                  </div>
+                </label>
+              );
+            })}
             <button className="btn-mini" onClick={() => setQForm({ ...qForm, options: [...qForm.options, ''] })}><Plus size={13} /> Добавить вариант</button>
             <label className="field" style={{ marginTop: 12 }}>Пояснение (разбор ошибки)<textarea rows={2} value={qForm.explanation} onChange={e => setQForm({ ...qForm, explanation: e.target.value })} /></label>
             {error && <p className="profile-error">{error}</p>}
@@ -253,7 +306,7 @@ export default function ExamsAdmin({ adminAction, reload }) {
             </div>
             <div style={{ marginTop: 18, borderTop: '1px solid var(--rule)', paddingTop: 14 }}>
               <label className="field">Импорт вопросов из JSON (заменит текущие)
-                <textarea rows={4} value={importJson} onChange={e => setImportJson(e.target.value)} placeholder='[{"text":"...","options":["a","b"],"answer":0,"explanation":"..."}]' />
+                <textarea rows={4} value={importJson} onChange={e => setImportJson(e.target.value)} placeholder='[{"text":"...","options":["a","b"],"answer":0,"answers":[0],"multi":false,"image":"","topic":"","explanation":"..."}]' />
               </label>
               <button className="btn-mini" onClick={async () => {
                 if (!importJson.trim()) return;

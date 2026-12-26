@@ -92,6 +92,15 @@ export default function SettingsAdmin({ data, adminAction, reload, admin }) {
             Спокойный фон (без градиентов)
           </label>
         </div>
+        <div className="form-grid">
+          <label className="field" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input type="checkbox" checked={s.pushEnabled !== false} onChange={e => setS({ ...s, pushEnabled: e.target.checked })} />
+            Push-уведомления (Web Push) включены
+          </label>
+          <label className="field">Автообновление данных, сек <small>Интервал опроса; 0 — выкл</small>
+            <input type="number" min="0" max="120" value={Number(s.liveRefreshSec ?? 20)} onChange={e => setS({ ...s, liveRefreshSec: Number(e.target.value) })} />
+          </label>
+        </div>
         {admin && (
           <label className="field">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>

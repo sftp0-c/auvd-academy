@@ -33,6 +33,7 @@ export async function GET(request) {
       questionCount, poolSize: total, minScore, passPercent,
       timeLimitMin: Math.max(0, Math.round(Number(ex.spec.timeLimitMin) || 0)),
       attemptLimit: Math.max(1, Math.round(Number(ex.spec.attemptLimit) || 3)),
+      questionTimeSec: Math.max(0, Math.round(Number(ex.spec.questionTimeSec) || 0)),
     };
   }
 

@@ -256,4 +256,63 @@ await test('админ: массовое обновление и системн�
   await call('POST', '/api/admin', { action: 'system:save', settings: { ...list.json.settings, footerNote: 'Учебный проект RMRP · 2026' } }, adminCookie);
 });
 
+await test('опросы: создание, голосование, результаты', async () => {
+  if (!adminCookie) return;
+  const pc = await call('POST', '/api/polls', { action: 'poll:save', title: 'Тестовый опрос', description: 'x', options: ['А', 'Б'], multi: false, audience: 'all', showResults: true }, adminCookie);
+  assert.equal(pc.status, 200);
+  const pid = pc.json.id;
+  assert.ok(pid);
+  const list = await call('GET', '/api/polls', null, cookie);
+  assert.equal(list.status, 200);
+  const poll = list.json.polls.find(p => p.id === pid);
+  assert.ok(poll, 'опрос не найден');
+  const v = await call('POST', '/api/polls', { action: 'poll:vote', id: pid, optionIds: [poll.options[0].id] }, cookie);
+  assert.equal(v.status, 200);
+  assert.equal(v.json.poll.totalVotes, 1);
+  const det = await call('GET', '/api/polls?id=' + pid, null, adminCookie);
+  assert.equal(det.json.poll.voters.length, 1);
+  await call('POST', '/api/polls', { action: 'poll:delete', id: pid }, adminCookie);
+});
+
+await test('push: ключ VAPID и подписка', async () => {
+  const g = await call('GET', '/api/push', null, cookie);
+  assert.equal(g.status, 200);
+  assert.ok(g.json.publicKey && g.json.publicKey.length > 40, 'нет публичного ключа VAPID');
+  const sub = { endpoint: 'https://example.com/push/test-' + Date.now(), keys: { p256dh: 'BOr7b3m8c0d1e2f3g4h5i6j7k8l9m0n1o2p3q4r5s6t7u8v9w0x1y2z3a4b5c6d7e8f9g0h1i2j3k4l5m6n7o8p9q0r1s2t3u4v5w6x7y8z9a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9u0v1w2x3y4z5', auth: 'AAAA' } };
+  const r = await call('POST', '/api/push', { action: 'subscribe', subscription: sub }, cookie);
+  assert.equal(r.status, 200);
+  assert.ok(r.json.count >= 1);
+  const u = await call('POST', '/api/push', { action: 'unsubscribe', endpoint: sub.endpoint }, cookie);
+  assert.equal(u.status, 200);
+});
+
+await test('конструктор тестов: несколько ответов, картинка, тема, время на вопрос', async () => {
+  if (!adminCookie) return;
+  const ex = await call('POST', '/api/admin', { action: 'exam:save', title: 'Тест мульти', description: 'x', questionCount: 2, passPercent: 50, attemptLimit: 3, retryDelayMin: 0, questionTimeSec: 20, topics: ['Тема'], access: 'cadet', published: true }, adminCookie);
+  assert.equal(ex.status, 200);
+  const list = await call('GET', '/api/exams-admin', null, adminCookie);
+  const created = list.json.exams.find(e => e.spec.title === 'Тест мульти');
+  assert.ok(created);
+  assert.equal(created.spec.questionTimeSec, 20);
+  const q1 = await call('POST', '/api/admin', { action: 'exam:question:save', examId: created.spec.id, text: 'Мульти вопрос', options: ['да', 'нет', 'возможно'], answers: [0, 2], multi: true, image: '/x.png', topic: 'Тема' }, adminCookie);
+  assert.equal(q1.status, 200);
+  const q2 = await call('POST', '/api/admin', { action: 'exam:question:save', examId: created.spec.id, text: 'Обычный', options: ['да', 'нет'], answer: 1 }, adminCookie);
+  assert.equal(q2.status, 200);
+  const g = await call('GET', '/api/exams?id=' + created.spec.id, null, cookie);
+  assert.equal(g.status, 200);
+  assert.equal(g.json.questions.length, 2);
+  assert.ok(g.json.questions.some(q => q.multi), 'должен быть вопрос с несколькими ответами');
+  assert.equal(g.json.questionTimeSec, 20);
+  const mq = g.json.questions.find(q => q.multi);
+  const correct = [];
+  mq.options.forEach((o, i) => { if (o === 'да' || o === 'возможно') correct.push(i); });
+  const sq = g.json.questions.find(q => !q.multi);
+  const answers = { [mq.id]: correct, [sq.id]: sq.options.indexOf('нет') };
+  const sub = await call('POST', '/api/exams', { examId: created.spec.id, answers }, cookie);
+  assert.equal(sub.status, 200);
+  assert.equal(sub.json.score, 2);
+  assert.equal(sub.json.passed, true);
+  await call('POST', '/api/admin', { action: 'exam:delete', id: created.spec.id }, adminCookie);
+});
+
 console.log((process.exitCode ? '\nЕСТЬ ОШИБКИ' : '\nВсе проверки пройдены') + ` (${passed} шт.)`);
