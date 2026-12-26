@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Pencil, Pin, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
-import { ROLE_LABELS } from './constants';
+import { ACCESS_OPTIONS, accessLabel } from './constants';
 
 const EMPTY = { id: '', title: '', description: '', body: '', url: '', access: 'public', pinned: false, published: true, cover: '' };
 
@@ -34,7 +34,7 @@ export default function NewsAdmin({ data, adminAction, reload }) {
         <div className="form-grid">
           <label className="field">Доступ
             <select value={form.access} onChange={e => setForm({ ...form, access: e.target.value })}>
-              {['public', 'cadet', 'instructor', 'leadership', 'admin'].map(v => <option key={v} value={v}>{ROLE_LABELS[v]}</option>)}
+              {ACCESS_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
             </select>
           </label>
           <label className="field">Ссылка (необязательно)<input value={form.url} onChange={e => setForm({ ...form, url: e.target.value })} placeholder="URL источника" /></label>
@@ -55,7 +55,7 @@ export default function NewsAdmin({ data, adminAction, reload }) {
           <div className="list-row wrap" key={n.id}>
             <span className="grow">
               <b>{n.title} {n.pinned ? <Pin size={13} style={{ color: 'var(--gold)' }} /> : null}</b>
-              <small>{new Date(n.updatedAt || n.createdAt).toLocaleString('ru-RU')} · {ROLE_LABELS[n.access]}{n.published === false ? ' · черновик' : ''}</small>
+              <small>{new Date(n.updatedAt || n.createdAt).toLocaleString('ru-RU')} · {accessLabel(n.access)}{n.published === false ? ' · черновик' : ''}</small>
             </span>
             <button className="btn-mini" onClick={() => setForm({ ...n, pinned: !!n.pinned, published: n.published !== false, cover: n.cover || '' })}>
               <Pencil size={13} /> Изменить

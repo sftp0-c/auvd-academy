@@ -2,11 +2,11 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, BookOpen, Bookmark, ChevronRight, ClipboardCheck, KeyRound, LogOut, Monitor, Trophy } from 'lucide-react';
+import { ArrowRight, BookOpen, Bookmark, ChevronRight, ClipboardCheck, KeyRound, LogOut, Monitor, Sparkles, Trophy } from 'lucide-react';
 import { apiFetch } from '@/lib/basePath';
 import { ROLE_LABELS, SectionHead, fmtDate, fmtDateTime, fmtDuration, initials } from './ui';
 
-export default function ProfileTab({ data, go, reload }) {
+export default function ProfileTab({ data, go, reload, onStartTour }) {
   const member = data.member;
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
@@ -180,6 +180,16 @@ export default function ProfileTab({ data, go, reload }) {
                 )}
               </div>
             )) : <div className="empty">Закладок пока нет. Добавляйте документы из базы знаний и материалы.</div>}
+          </div>
+
+          <div className="panel" style={{ marginTop: 18 }} data-tour="tour-restart">
+            <h2 style={{ display: 'flex', alignItems: 'center', gap: 7 }}><Sparkles size={16} /> Обучение по сайту</h2>
+            <p className="muted" style={{ marginTop: 0, fontSize: 12.5 }}>
+              Интерактивный тур по разделам академии: лекции, экзамены, шпаргалка, карта, заявки, отчёты и повышения.
+            </p>
+            <button type="button" className="btn btn-primary" onClick={onStartTour}>
+              <Sparkles size={15} /> Пройти обучение заново
+            </button>
           </div>
 
           <div className="two-col" style={{ marginTop: 18, alignItems: 'start' }}>

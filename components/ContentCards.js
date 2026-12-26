@@ -8,7 +8,7 @@ import {
 import VideoPlayer, { parseVideoUrl } from './VideoPlayer';
 import { withBase } from '@/lib/basePath';
 import { copyDeepLink } from '@/lib/deepLinks';
-import { EXAM_IDS, ROLE_LABELS, TYPE_LABELS } from './ui';
+import { EXAM_IDS, ROLE_LABELS, TYPE_LABELS, accessLabel } from './ui';
 
 export function Card({ item, onExam, index = 0, bookmarks = [], onBookmark, onView, isTarget = false, tabName = '' }) {
   const video = parseVideoUrl(item.url);
@@ -50,7 +50,7 @@ export function Card({ item, onExam, index = 0, bookmarks = [], onBookmark, onVi
               {saved ? <BookmarkCheck size={15} /> : <Bookmark size={15} />}
             </button>
           )}
-          <span className="access"><LockKeyhole size={12} /> {ROLE_LABELS[item.access] || item.access}</span>
+          <span className="access"><LockKeyhole size={12} /> {accessLabel(item.access)}</span>
         </span>
       </div>
       <h3>{item.title}</h3>
@@ -78,6 +78,15 @@ export function Card({ item, onExam, index = 0, bookmarks = [], onBookmark, onVi
           <button className="train-btn" onClick={() => onExam?.(item.id, 'train')} title="Тренировка: 10 случайных вопросов без влияния на попытки">
             <Dumbbell size={14} /> Тренировка
           </button>
+        </div>
+      )}
+      {isExam && item.examInfo && (
+        <div className="exam-card-info">
+          <span>{item.examInfo.questionCount} из {item.examInfo.poolSize} вопросов в билете</span>
+          <span>·</span>
+          <span>зачёт от {item.examInfo.minScore}</span>
+          {item.examInfo.timeLimitMin > 0 && <><span>·</span><span>{item.examInfo.timeLimitMin} мин</span></>}
+          {item.examInfo.attemptLimit > 0 && <><span>·</span><span>{item.examInfo.attemptLimit} попыт.</span></>}
         </div>
       )}
 

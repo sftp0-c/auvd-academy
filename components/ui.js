@@ -1,29 +1,17 @@
 'use client';
 
-import { Search } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Search, X } from 'lucide-react';
+import { ROLE_LABELS, ACCESS_OPTIONS, USER_ROLES, accessLabel, roleLabel } from '@/lib/roles';
 
-export const ROLE_LABELS = {
-  guest: 'Гость',
-  cadet: 'Курсант',
-  instructor: 'Инструктор',
-  leadership: 'Руководство',
-  admin: 'Администратор',
-  public: 'Все',
-};
+export { ROLE_LABELS, ACCESS_OPTIONS, USER_ROLES, accessLabel, roleLabel };
 
 export const TYPE_LABELS = {
-  lecture: 'Лекция',
-  exam: 'Экзамен',
-  news: 'Новость',
-  guide: 'Документ',
-  junior: 'Рядовой состав',
+  lecture: 'Лекция', exam: 'Экзамен', news: 'Новость', guide: 'Документ', junior: 'Рядовой состав', hidden: 'Скрыто',
 };
 
 export const STATUS_LABELS = {
-  pending: 'Ожидает',
-  approved: 'Одобрена',
-  rejected: 'Отклонена',
-  completed: 'Завершена',
+  pending: 'Ожидает', approved: 'Одобрена', rejected: 'Отклонена', completed: 'Завершена',
 };
 
 export const EXAM_IDS = ['exam-start', 'exam-law', 'exam-events'];
@@ -56,7 +44,7 @@ export function initials(name) {
     .join('') || 'АУ';
 }
 
-export function SectionHead({ overline, title, sub }) {
+export function SectionHead({ overline, title, sub, children }) {
   return (
     <div className="section-head">
       <div>
@@ -64,6 +52,7 @@ export function SectionHead({ overline, title, sub }) {
         <h1>{title}</h1>
         {sub && <p>{sub}</p>}
       </div>
+      {children}
     </div>
   );
 }
@@ -73,6 +62,34 @@ export function SearchBox({ value, onChange, placeholder = 'Поиск по ма
     <label className="searchbox" style={{ marginBottom: 20 }}>
       <Search size={17} />
       <input placeholder={placeholder} value={value} onChange={e => onChange(e.target.value)} />
+      {value && (
+        <button type="button" className="search-clear" onClick={() => onChange('')} aria-label="Очистить">
+          <X size={13} />
+        </button>
+      )}
     </label>
   );
+}
+
+// Плавный счётчик чисел для статистики
+export function CountUp({ value, duration = 700, className = '' }) {
+  const target = Number(value) || 0;
+  const [display, setDisplay] = useState(target);
+  const fromRef = useRef(target);
+  useEffect(() => {
+    const from = fromRef.current;
+    if (from === target) return undefined;
+    let raf = 0;
+    const start = performance.now();
+    const tick = now => {
+      const p = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      setDisplay(Math.round(from + (target - from) * eased));
+      if (p < 1) raf = requestAnimationFrame(tick);
+      else fromRef.current = target;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [target, duration]);
+  return <span className={className}>{display}</span>;
 }

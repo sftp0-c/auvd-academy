@@ -94,7 +94,7 @@ export async function POST(request) {
     // уведомляем всех о новом сборе/построении
     if (published) {
       const when = new Date(startsAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-      const targets = (db.users || []).filter(u => u.role === 'cadet' || isStaff(u.role) || u.role === 'leadership');
+      const targets = (db.users || []).filter(u => !u.archived && (['cadet', 'cadet1', 'cadet2'].includes(u.role) || isStaff(u.role) || u.role === 'leadership'));
       for (const u of targets) {
         if (u.id !== user.id) notify(db, u.id, `Новое событие: ${type}`, `${title} — ${when}${place ? ', ' + place : ''}`, 'events:' + ev.id);
       }

@@ -2,7 +2,7 @@
 
 import {
   Activity, ArrowRight, BookMarked, BookOpen, BrainCircuit, ClipboardCheck,
-  FileText, Radio, Shield, ShieldCheck, Sparkles, Timer,
+  FileText, Map as MapIcon, Radio, Shield, ShieldCheck, Sparkles, Timer,
 } from 'lucide-react';
 import { Card } from './ContentCards';
 import { ROLE_LABELS } from './ui';
@@ -81,6 +81,9 @@ export default function HomeTab({ data, byType, go, onOpenAtlasTool }) {
           <button type="button" onClick={() => go('cheat')}>
             <BookMarked size={14} /> Шпаргалка НПА
           </button>
+          <button type="button" onClick={() => go('map')}>
+            <MapIcon size={14} /> Карта округа
+          </button>
           <button type="button" onClick={() => onOpenAtlasTool?.('emotes')}>
             <FileText size={14} /> Отыгровки (/me)
           </button>
@@ -103,6 +106,8 @@ export default function HomeTab({ data, byType, go, onOpenAtlasTool }) {
           { icon: ClipboardCheck, title: 'Экзамены', sub: 'Аттестация и оценки', tab: 'exams' },
           { icon: FileText, title: 'Документы', sub: 'Регламенты и справочники', tab: 'materials' },
           { icon: BrainCircuit, title: 'Атлас AI', sub: 'Помощник по RMRP', tab: 'atlas' },
+          { icon: MapIcon, title: 'Карта округа', sub: 'Посты и объекты УВД', tab: 'map' },
+          { icon: Shield, title: 'Повышения', sub: 'Звания, баллы, требования', tab: 'ranks' },
         ].map(f => {
           const Icon = f.icon;
           return (

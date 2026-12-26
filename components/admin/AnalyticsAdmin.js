@@ -6,14 +6,15 @@ import { apiFetch, withBase } from '@/lib/basePath';
 
 export default function AnalyticsAdmin({ adminAction, onAddToGlossary }) {
   const [stats, setStats] = useState(null);
+  const [days, setDays] = useState(0);
 
   const load = useCallback(async () => {
     try {
-      const r = await apiFetch('/api/admin?what=analytics', { cache: 'no-store' });
+      const r = await apiFetch(`/api/admin?what=analytics${days ? `&days=${days}` : ''}`, { cache: 'no-store' });
       const j = await r.json();
       if (r.ok) setStats(j);
     } catch {}
-  }, []);
+  }, [days]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -24,9 +25,20 @@ export default function AnalyticsAdmin({ adminAction, onAddToGlossary }) {
 
   return (
     <div>
+      <div className="panel" style={{ marginBottom: 14, padding: '10px 14px' }}>
+        <div className="users-toolbar" style={{ margin: 0 }}>
+          <b style={{ fontSize: 12.5 }}>Период:</b>
+          {[[0, 'За всё время'], [7, '7 дней'], [30, '30 дней'], [90, '90 дней']].map(([d, label]) => (
+            <button key={d} className={`btn-mini ${days === d ? 'is-active' : ''}`} onClick={() => setDays(d)} style={days === d ? { borderColor: 'var(--primary)', color: 'var(--primary)', background: 'var(--primary-soft)' } : undefined}>{label}</button>
+          ))}
+          <span className="muted" style={{ fontSize: 11.5 }}>результаты за период: {c.resultsRange ?? c.results ?? 0} из {c.results ?? 0}</span>
+        </div>
+      </div>
+
       <div className="stats" style={{ marginTop: 0 }}>
         {[
-          ['Пользователей', c.users], ['Курсантов', c.cadets], ['Материалов', c.content],
+          ['Пользователей', c.users], ['Курсантов 1 курса', c.cadets1], ['Курсантов 2 курса', c.cadets2],
+          ['Состава (инстр./рук.)', c.staff], ['В архиве', c.archived], ['Материалов', c.content],
           ['Экзаменов', c.exams], ['Заявок', c.applications], ['Отчётов', c.reports],
           ['Результатов', c.results],
         ].map(([label, val]) => (

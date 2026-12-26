@@ -1,15 +1,13 @@
 import {
   Newspaper, ListChecks, ClipboardCheck, BookOpen, Settings2,
-  Database, History, BarChart3, Users, KeyRound,
+  Database, History, BarChart3, Users, KeyRound, Medal, Map as MapIcon, Wrench, FileText,
 } from 'lucide-react';
+import { ROLE_LABELS, ACCESS_OPTIONS, USER_ROLES, accessLabel, roleLabel } from '@/lib/roles';
 
-export const ROLE_LABELS = {
-  guest: 'Гость', cadet: 'Курсант', instructor: 'Инструктор',
-  leadership: 'Руководство', admin: 'Администратор', public: 'Все',
-};
+export { ROLE_LABELS, ACCESS_OPTIONS, USER_ROLES, accessLabel, roleLabel };
 
 export const TYPE_LABELS = {
-  lecture: 'Лекция', exam: 'Экзамен', news: 'Новость', guide: 'Документ', junior: 'Рядовой состав',
+  lecture: 'Лекция', exam: 'Экзамен', news: 'Новость', guide: 'Документ', junior: 'Рядовой состав', hidden: 'Скрыто',
 };
 
 export const PERMISSION_LABELS = [
@@ -24,6 +22,8 @@ export const PERMISSION_LABELS = [
   ['reports:create', 'Создавать отчёты о лекциях'],
   ['reports:edit', 'Редактировать все отчёты'],
   ['events:edit', 'События календаря'],
+  ['ranks:edit', 'Правила повышений и баллы'],
+  ['tickets:edit', 'Управление тикетами'],
   ['settings:edit', 'Настройки сайта'],
   ['users:edit', 'Пользователи'],
   ['backup:manage', 'Резервные копии'],
@@ -35,13 +35,16 @@ export const TABS = [
   { id: 'questions', label: 'Обзвоны', icon: ListChecks },
   { id: 'exams', label: 'Экзамены', icon: ClipboardCheck },
   { id: 'glossary', label: 'Глоссарий', icon: BookOpen },
-  { id: 'content', label: 'Материалы', icon: Newspaper },
+  { id: 'content', label: 'Материалы', icon: FileText },
+  { id: 'ranks', label: 'Повышения', icon: Medal },
+  { id: 'map', label: 'Карта', icon: MapIcon },
   { id: 'users', label: 'Пользователи', icon: Users },
   { id: 'permissions', label: 'Права', icon: KeyRound },
   { id: 'settings', label: 'Настройки', icon: Settings2 },
   { id: 'backup', label: 'Бэкап', icon: Database },
   { id: 'audit', label: 'Журнал', icon: History },
   { id: 'analytics', label: 'Аналитика', icon: BarChart3 },
+  { id: 'system', label: 'Система', icon: Wrench },
 ];
 
 export function renderMarkdown(src) {

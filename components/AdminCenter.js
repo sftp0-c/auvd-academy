@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { TABS } from './admin/constants';
 import NewsAdmin from './admin/NewsAdmin';
 import QuestionsAdmin from './admin/QuestionsAdmin';
@@ -13,8 +13,11 @@ import SettingsAdmin from './admin/SettingsAdmin';
 import BackupAdmin from './admin/BackupAdmin';
 import AuditAdmin from './admin/AuditAdmin';
 import AnalyticsAdmin from './admin/AnalyticsAdmin';
+import RanksAdmin from './admin/RanksAdmin';
+import MapAdmin from './admin/MapAdmin';
+import SystemAdmin from './admin/SystemAdmin';
 
-export default function AdminCenter({ data, postAction, adminAction, reload, admin, onOpenDossier }) {
+export default function AdminCenter({ data, postAction, adminAction, reload, admin, onOpenDossier, initialTab = '', onConsumeInitialTab }) {
   const can = data?.can || {};
   const role = data?.member?.role;
   const isStaff = admin || ['instructor', 'leadership'].includes(role);
@@ -29,17 +32,28 @@ export default function AdminCenter({ data, postAction, adminAction, reload, adm
       glossary: can.glossaryEdit,
       content: can.contentEdit,
       settings: can.settingsEdit,
+      ranks: can.ranksEdit,
+      map: can.settingsEdit || can.contentEdit,
       users: false,
       permissions: false,
       backup: false,
       audit: false,
       analytics: role === 'leadership',
+      system: false,
     };
     return !!map[id];
   };
 
   const allowed = TABS.filter(t => access(t.id)).map(t => t.id);
   const [tab, setTab] = useState(allowed[0] || 'news');
+
+  useEffect(() => {
+    if (initialTab && allowed.includes(initialTab)) {
+      setTab(initialTab);
+      onConsumeInitialTab?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTab]);
 
   if (!isStaff || !allowed.length) {
     return <div className="panel empty">Недостаточно прав для управления академией.</div>;
@@ -84,6 +98,9 @@ export default function AdminCenter({ data, postAction, adminAction, reload, adm
       {activeTab === 'backup' && <BackupAdmin adminAction={adminAction} reload={reload} />}
       {activeTab === 'audit' && <AuditAdmin />}
       {activeTab === 'analytics' && <AnalyticsAdmin adminAction={adminAction} onAddToGlossary={access('glossary') ? handleAddToGlossary : null} />}
+      {activeTab === 'ranks' && <RanksAdmin adminAction={adminAction} reload={reload} />}
+      {activeTab === 'map' && <MapAdmin />}
+      {activeTab === 'system' && <SystemAdmin adminAction={adminAction} reload={reload} />}
     </>
   );
 }

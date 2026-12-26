@@ -25,6 +25,17 @@ const nick = 'ci' + Date.now();
 let cookie = '';
 let adminCookie = '';
 
+// Bootstrap: на пустой базе первый зарегистрированный становится администратором.
+// Тогда заводим отдельного админа заранее, чтобы проверки курсанта шли под курсантом.
+{
+  const boot = await call('POST', '/api/auth', { action: 'login', login: 'admin@auvd.local', password: 'AUVD-admin-2026' });
+  if (boot.status === 200) adminCookie = boot.cookie;
+  else {
+    const first = await call('POST', '/api/auth', { action: 'register', login: 'bootadmin' + Date.now(), staticId: '000-001', password: 'secret123' });
+    if (first.status === 201) adminCookie = first.cookie;
+  }
+}
+
 await test('регистрация по нику/статику/паролю', async () => {
   const r = await call('POST', '/api/auth', { action: 'register', login: nick, staticId: '123-456', password: 'secret123' });
   assert.equal(r.status, 201, JSON.stringify(r.json));
@@ -72,9 +83,7 @@ await test('запрос лекции создаётся курсантом', as
 });
 
 await test('админ видит запрос и может сменить статус', async () => {
-  const login = await call('POST', '/api/auth', { action: 'login', login: 'admin@auvd.local', password: 'AUVD-admin-2026' });
-  if (login.status !== 200) { console.log('    (пропуск: админ не настроен)'); return; }
-  adminCookie = login.cookie;
+  if (!adminCookie) { console.log('    (пропуск: админ не настроен)'); return; }
   const list = await call('GET', '/api/reports', null, adminCookie);
   assert.equal(list.json.staff, true);
   const req = list.json.requests.find(r => r.nick === nick);
@@ -171,6 +180,80 @@ await test('календарь: события и ответ «Буду»', asyn
   const list2 = await call('GET', '/api/events', null, cookie);
   assert.equal(list2.json.events.find(x => x.id === created.id).my, 'going');
   await call('POST', '/api/events', { action: 'event:delete', id: created.id }, adminCookie);
+});
+
+await test('роли академистов 1/2 курса и доступ к экзаменам по ролям', async () => {
+  if (!adminCookie) return;
+  const c1n = 'ci1_' + Date.now();
+  const c2n = 'ci2_' + Date.now();
+  const r1 = await call('POST', '/api/auth', { action: 'register', login: c1n, staticId: '311-222', password: 'secret123', role: 'cadet1' });
+  const r2 = await call('POST', '/api/auth', { action: 'register', login: c2n, staticId: '333-444', password: 'secret123', role: 'cadet2' });
+  assert.equal(r1.json.member.role, 'cadet1');
+  assert.equal(r2.json.member.role, 'cadet2');
+  await call('POST', '/api/portal', { action: 'member:profile', characterName: 'Курс Первый', staticId: '311-222', avatarData: '' }, r1.cookie);
+  await call('POST', '/api/portal', { action: 'member:profile', characterName: 'Курс Второй', staticId: '333-444', avatarData: '' }, r2.cookie);
+  const ex = await call('POST', '/api/admin', { action: 'exam:save', title: 'Тест курса 1', description: 'x', questionCount: 5, passPercent: 80, attemptLimit: 2, retryDelayMin: 0, access: 'cadet1', published: true }, adminCookie);
+  assert.equal(ex.status, 200);
+  const list = await call('GET', '/api/exams-admin', null, adminCookie);
+  const created = list.json.exams.find(e => e.spec.title === 'Тест курса 1');
+  assert.ok(created, 'экзамен не создан');
+  const qs = Array.from({ length: 10 }, (_, i) => ({ text: 'Вопрос ' + (i + 1), options: ['A', 'B', 'C'], answer: 0 }));
+  await call('POST', '/api/admin', { action: 'exam:import', examId: created.spec.id, json: JSON.stringify(qs) }, adminCookie);
+  const g1 = await call('GET', '/api/exams?id=' + created.spec.id, null, r1.cookie);
+  assert.equal(g1.status, 200);
+  assert.equal(g1.json.questions.length, 5, 'в билете должно быть 5 вопросов из 10');
+  assert.equal(g1.json.minScore, 4, 'порог 80% от 5 = 4');
+  const g2 = await call('GET', '/api/exams?id=' + created.spec.id, null, r2.cookie);
+  assert.equal(g2.status, 403, 'второкурсник не должен видеть экзамен 1 курса');
+  const p2 = await call('GET', '/api/portal', null, r2.cookie);
+  assert.ok(!p2.json.content.some(c => c.id === created.spec.id), 'карточка экзамена не должна быть видна 2 курсу');
+  const p1 = await call('GET', '/api/portal', null, r1.cookie);
+  assert.ok(p1.json.content.some(c => c.id === created.spec.id), 'карточка экзамена должна быть видна 1 курсу');
+  const rk = await call('GET', '/api/ranks', null, r2.cookie);
+  assert.equal(rk.json.me.effectiveRank, 'Младший Сержант');
+  assert.equal(rk.json.me.next.to, 'Сержант Полиции');
+  await call('POST', '/api/admin', { action: 'exam:delete', id: created.spec.id }, adminCookie);
+});
+
+await test('карта: метки и настройки', async () => {
+  const m = await call('GET', '/api/map');
+  assert.equal(m.status, 200);
+  assert.ok(m.json.points.length >= 5);
+  if (!adminCookie) return;
+  const save = await call('POST', '/api/map', { action: 'point:save', title: 'Тестовая точка', short: 'ТТ', x: 12, y: 34, color: 'green', kind: 'объект', description: 'тест' }, adminCookie);
+  assert.equal(save.status, 200);
+  const m2 = await call('GET', '/api/map');
+  const p = m2.json.points.find(x => x.short === 'ТТ');
+  assert.ok(p, 'метка не сохранена');
+  await call('POST', '/api/map', { action: 'point:delete', id: p.id }, adminCookie);
+});
+
+await test('правила повышений редактируются через API', async () => {
+  if (!adminCookie) return;
+  const r = await call('GET', '/api/ranks', null, adminCookie);
+  assert.ok(r.json.canEditRanks, 'админ должен иметь право редактировать правила');
+  const ranks = JSON.parse(JSON.stringify(r.json.ranks));
+  ranks.courses[0].requirements.push('Тестовое требование');
+  const save = await call('POST', '/api/ranks', { action: 'ranks:save', ranks }, adminCookie);
+  assert.equal(save.status, 200);
+  const r2 = await call('GET', '/api/ranks', null, adminCookie);
+  assert.ok(r2.json.ranks.courses[0].requirements.includes('Тестовое требование'));
+  ranks.courses[0].requirements.pop();
+  await call('POST', '/api/ranks', { action: 'ranks:save', ranks }, adminCookie);
+});
+
+await test('админ: массовое обновление и системные правки', async () => {
+  if (!adminCookie) return;
+  const list = await call('GET', '/api/portal', null, adminCookie);
+  const target = (list.json.members || []).find(m => m.login && m.login.startsWith('ci'));
+  if (!target) return;
+  const b = await call('POST', '/api/portal', { action: 'member:bulk', ids: [target.id], department: 'Тест-отдел' }, adminCookie);
+  assert.equal(b.status, 200);
+  const sys = await call('POST', '/api/admin', { action: 'system:save', settings: { ...list.json.settings, footerNote: 'Тест футер' } }, adminCookie);
+  assert.equal(sys.status, 200);
+  const list2 = await call('GET', '/api/portal', null, adminCookie);
+  assert.equal(list2.json.settings.footerNote, 'Тест футер');
+  await call('POST', '/api/admin', { action: 'system:save', settings: { ...list.json.settings, footerNote: 'Учебный проект RMRP · 2026' } }, adminCookie);
 });
 
 console.log((process.exitCode ? '\nЕСТЬ ОШИБКИ' : '\nВсе проверки пройдены') + ` (${passed} шт.)`);

@@ -12,8 +12,31 @@ export async function GET(request) {
   }
   const stats = db.questionStats || {};
   return NextResponse.json({
-    exams: (db.exams || []).map(e => ({
-      spec: { ...e.spec, timeLimitMin: Number(e.spec.timeLimitMin) || 0 },
+    exams: (db.exams || []).map(e => {
+      const total = e.questions.length;
+      const qc = Number(e.spec.questionCount) || 0;
+      const effCount = qc > 0 ? Math.min(qc, total) : total;
+      const passPercent = Math.max(0, Math.round(Number(e.spec.passPercent) || 0));
+      const effMin = passPercent > 0
+        ? Math.max(1, Math.ceil((effCount * passPercent) / 100))
+        : Math.max(0, Math.min(effCount, Math.round(Number(e.spec.minScore) || 0)));
+      const card = (db.content || []).find(c => c.id === e.spec.id || (c.type === 'exam' && c.url === e.spec.id));
+      return {
+      spec: {
+        ...e.spec,
+        timeLimitMin: Number(e.spec.timeLimitMin) || 0,
+        questionCount: effCount,
+        questionCountRaw: qc,
+        minScore: effMin,
+        attemptLimit: Math.max(1, Math.round(Number(e.spec.attemptLimit) || 3)),
+        retryDelayMin: Number.isFinite(Number(e.spec.retryDelayMin)) ? Number(e.spec.retryDelayMin) : 60,
+        passPercent,
+        access: card?.access || 'cadet',
+        published: card ? card.published !== false : true,
+        description: card?.description || '',
+        hasCard: Boolean(card),
+      },
+      poolSize: total,
       questions: e.questions.map(q => {
         const st = stats[q.id] || { asked: 0, wrong: 0 };
         return {
@@ -29,6 +52,7 @@ export async function GET(request) {
           },
         };
       }),
-    })),
+      };
+    }),
   }, { headers: { 'Cache-Control': 'no-store' } });
 }

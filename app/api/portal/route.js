@@ -20,9 +20,25 @@ export async function GET(request) {
       return (b.createdAt || 0) - (a.createdAt || 0) || String(a.title).localeCompare(String(b.title), 'ru');
     });
 
+  const examInfos = {};
+  for (const ex of db.exams || []) {
+    const total = (ex.questions || []).length;
+    const qcRaw = Number(ex.spec.questionCount) || 0;
+    const questionCount = qcRaw > 0 ? Math.min(qcRaw, total) : total;
+    const passPercent = Math.max(0, Math.min(100, Math.round(Number(ex.spec.passPercent) || 0)));
+    const minScore = passPercent > 0
+      ? Math.max(1, Math.ceil((questionCount * passPercent) / 100))
+      : Math.max(0, Math.min(questionCount, Math.round(Number(ex.spec.minScore) || 0)));
+    examInfos[ex.spec.id] = {
+      questionCount, poolSize: total, minScore, passPercent,
+      timeLimitMin: Math.max(0, Math.round(Number(ex.spec.timeLimitMin) || 0)),
+      attemptLimit: Math.max(1, Math.round(Number(ex.spec.attemptLimit) || 3)),
+    };
+  }
+
   const payload = {
     member: publicMember(user),
-    content: content.map(c => ({ ...c, attachments: c.attachments || [], cover: c.cover || '' })),
+    content: content.map(c => ({ ...c, attachments: c.attachments || [], cover: c.cover || '', examInfo: examInfos[c.id] || null })),
     signedIn: !!user,
     configured: { gemini: false, forms: true, database: true },
     settings: publicSettings(db),
@@ -63,9 +79,13 @@ export async function GET(request) {
       reportsEdit: can(role, 'reports:edit', db),
       applicationsRespond: can(role, 'applications:respond', db),
       settingsEdit: can(role, 'settings:edit', db) || role === 'admin',
+      ranksEdit: can(role, 'ranks:edit', db) || role === 'admin',
+      eventsEdit: can(role, 'events:edit', db) || role === 'admin',
+      ticketsEdit: can(role, 'tickets:edit', db) || role === 'admin',
     };
   }
   if (isAdmin(role)) {
+    payload.bootstrapped = Boolean(db.users && db.users.length);
     payload.allContent = db.content || [];
     payload.permissions = db.permissions || {};
     payload.trash = db.trash || [];
@@ -113,6 +133,13 @@ export async function POST(request) {
     user.avatarData = avatarData;
     saveDb(db);
     return NextResponse.json({ ok: true, message: 'Профиль персонажа сохранён' });
+  }
+
+  if (action === 'tour:complete') {
+    user.tourSeen = body.version ? String(body.version).slice(0, 20) : 'v2';
+    user.tourSeenAt = Date.now();
+    saveDb(db);
+    return NextResponse.json({ ok: true });
   }
 
   if (action === 'application:create') {
@@ -231,18 +258,71 @@ export async function POST(request) {
     if (!admin) return NextResponse.json({ error: 'Недостаточно прав' }, { status: 403 });
     const target = (db.users || []).find(u => u.id === body.id);
     if (!target) return NextResponse.json({ error: 'Пользователь не найден' }, { status: 404 });
-    const roles = ['cadet', 'instructor', 'leadership', 'admin'];
-    if (roles.includes(body.role)) target.role = body.role;
-    target.rank = String(body.rank || '').trim().slice(0, 60);
-    target.department = String(body.department || '').trim().slice(0, 60);
+    const roles = ['cadet', 'cadet1', 'cadet2', 'instructor', 'leadership', 'admin'];
+    if (roles.includes(body.role)) {
+      target.role = body.role;
+      if (body.role === 'cadet1' || body.role === 'cadet2') target.course = Number(body.role.slice(-1));
+    }
+    if ('rank' in body) target.rank = String(body.rank || '').trim().slice(0, 60);
+    if ('department' in body) target.department = String(body.department || '').trim().slice(0, 60);
+    if ('course' in body) target.course = body.course === 1 || body.course === 2 ? Number(body.course) : (body.course === '' ? '' : target.course);
+    if (Array.isArray(body.groupIds)) target.groupIds = body.groupIds.map(g => String(g).slice(0, 40)).slice(0, 20);
+    audit(db, user, 'member:update', target.login || target.name);
     saveDb(db);
     return NextResponse.json({ ok: true, message: 'Изменения сохранены' });
+  }
+
+  if (action === 'member:bulk') {
+    if (!admin) return NextResponse.json({ error: 'Недостаточно прав' }, { status: 403 });
+    const ids = Array.isArray(body.ids) ? body.ids.map(String) : [];
+    if (!ids.length) return NextResponse.json({ error: 'Не выбраны пользователи' }, { status: 400 });
+    const roles = ['cadet', 'cadet1', 'cadet2', 'instructor', 'leadership', 'admin'];
+    let changed = 0;
+    for (const id of ids) {
+      const u = (db.users || []).find(x => x.id === id);
+      if (!u) continue;
+      if (roles.includes(body.role)) u.role = body.role;
+      if (typeof body.rank === 'string' && body.rank.trim()) u.rank = body.rank.trim().slice(0, 60);
+      if (typeof body.department === 'string' && body.department.trim()) u.department = body.department.trim().slice(0, 60);
+      if (body.course === 1 || body.course === 2) u.course = Number(body.course);
+      changed++;
+    }
+    audit(db, user, 'member:bulk', `изменено ${changed}`);
+    saveDb(db);
+    return NextResponse.json({ ok: true, message: `Обновлено пользователей: ${changed}`, changed });
+  }
+
+  if (action === 'member:archive') {
+    if (!admin) return NextResponse.json({ error: 'Недостаточно прав' }, { status: 403 });
+    const target = (db.users || []).find(u => u.id === body.id);
+    if (!target) return NextResponse.json({ error: 'Пользователь не найден' }, { status: 404 });
+    if (target.id === user.id) return NextResponse.json({ error: 'Нельзя архивировать собственный аккаунт' }, { status: 400 });
+    target.archived = body.archived !== false;
+    if (target.archived) db.sessions = (db.sessions || []).filter(s => s.userId !== target.id);
+    audit(db, user, target.archived ? 'member:archive' : 'member:restore', target.login || target.name);
+    saveDb(db);
+    return NextResponse.json({ ok: true, message: target.archived ? 'Сотрудник перенесён в архив' : 'Сотрудник восстановлен' });
+  }
+
+  if (action === 'member:reset-password') {
+    if (!admin) return NextResponse.json({ error: 'Недостаточно прав' }, { status: 403 });
+    const target = (db.users || []).find(u => u.id === body.id);
+    if (!target) return NextResponse.json({ error: 'Пользователь не найден' }, { status: 404 });
+    const { hashPassword } = await import('@/lib/auth');
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+    let temp = '';
+    for (let i = 0; i < 10; i++) temp += alphabet[Math.floor(Math.random() * alphabet.length)];
+    target.passwordHash = hashPassword(temp);
+    db.sessions = (db.sessions || []).filter(s => s.userId !== target.id);
+    audit(db, user, 'member:reset-password', target.login || target.name);
+    saveDb(db);
+    return NextResponse.json({ ok: true, message: 'Пароль сброшен, сессии завершены', tempPassword: temp });
   }
 
   if (action === 'post:save') {
     if (!admin) return NextResponse.json({ error: 'Недостаточно прав' }, { status: 403 });
     const types = ['lecture', 'exam', 'news', 'guide', 'junior'];
-    const access = ['public', 'cadet', 'instructor', 'leadership', 'admin'];
+    const access = ['public', 'cadet', 'cadet1', 'cadet2', 'instructor', 'leadership', 'admin'];
     const title = String(body.title || '').trim();
     if (!title) return NextResponse.json({ error: 'Укажите название' }, { status: 400 });
     const data = {

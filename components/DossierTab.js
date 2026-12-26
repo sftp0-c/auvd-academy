@@ -8,7 +8,7 @@ import {
 import { apiFetch } from '@/lib/basePath';
 import { copyDeepLink } from '@/lib/deepLinks';
 import {
-  ROLE_LABELS, STATUS_LABELS, SectionHead, fmtDate, fmtDateTime, fmtDuration, initials,
+  ROLE_LABELS, STATUS_LABELS, USER_ROLES, SectionHead, fmtDate, fmtDateTime, fmtDuration, initials,
 } from './ui';
 
 const RSVP_LABELS = { going: 'Буду', maybe: 'Возможно', no: 'Не смогу' };
@@ -164,7 +164,9 @@ export default function DossierTab({ staff, currentUser = null, initialMemberId 
             </label>
             <select value={roleFilter} onChange={e => setRoleFilter(e.target.value)} aria-label="Фильтр по роли">
               <option value="all">Активные ({activeCount})</option>
-              <option value="cadet">Курсанты</option>
+              <option value="cadet1">Академисты 1 курса</option>
+              <option value="cadet2">Академисты 2 курса</option>
+              <option value="cadet">Курсанты (без курса)</option>
               <option value="instructor">Инструкторы</option>
               <option value="leadership">Руководство</option>
               <option value="admin">Админы</option>
@@ -305,10 +307,7 @@ export default function DossierTab({ staff, currentUser = null, initialMemberId 
                     {can.editRole && (
                       <div className="dossier-action-box">
                         <select value={roleVal} onChange={e => setRoleVal(e.target.value)} aria-label="Роль">
-                          <option value="cadet">Курсант</option>
-                          <option value="instructor">Инструктор</option>
-                          <option value="leadership">Руководство</option>
-                          <option value="admin">Администратор</option>
+                          {USER_ROLES.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}
                         </select>
                         <button
                           className="btn-mini"

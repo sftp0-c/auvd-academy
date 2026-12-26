@@ -169,7 +169,10 @@ export default function ExamModal({ examId, mode = 'exam', onClose, onDone, onPr
             <h2>{exam?.spec?.title || 'Загрузка экзамена'}</h2>
             {exam && !isTrain && (
               <p>
-                Зачёт: {exam.spec.minScore} из {totalQ || exam.spec.maxScore || '—'} · Осталось попыток: {attemptsLeft}/{attemptLimit}
+                Зачёт: {exam.spec.minScore} из {totalQ || exam.spec.maxScore || '—'}
+                {exam.spec.passPercent > 0 ? ` (${exam.spec.passPercent}%)` : ''}
+                {exam.poolSize && exam.poolSize !== totalQ ? ` · билет ${totalQ} из ${exam.poolSize} вопросов` : ''}
+                {' '}· Осталось попыток: {attemptsLeft}/{attemptLimit}
                 {exam.timeLimitMin > 0 ? ` · Лимит: ${exam.timeLimitMin} мин` : ''}
               </p>
             )}
@@ -203,6 +206,9 @@ export default function ExamModal({ examId, mode = 'exam', onClose, onDone, onPr
                 ? `Лимит попыток (${attemptLimit}) исчерпан. За дополнительным допуском обратитесь к руководству.`
                 : `Следующая попытка не раньше ${new Date(exam.nextAt).toLocaleString('ru-RU')}.`}
             </div>
+            {exam.nextAt > Date.now() && (
+              <div className="exam-retry-timer" data-until={exam.nextAt}>Ожидание: <b>{fmtCountdown(Math.max(0, Math.floor((exam.nextAt - Date.now()) / 1000)))}</b></div>
+            )}
             {onTrain && (
               <button className="btn-mini" style={{ marginTop: 12 }} onClick={onTrain}>
                 <Dumbbell size={14} /> Пройти тренировку вместо экзамена
@@ -308,6 +314,7 @@ export default function ExamModal({ examId, mode = 'exam', onClose, onDone, onPr
 
         {result && !isTrain && (
           <div className="exam-finish">
+            {result.passed && <ConfettiBurst />}
             <span className={result.passed ? 'passed' : 'failed'}>
               {result.passed ? <Check size={32} /> : <X size={32} />}
             </span>
@@ -317,6 +324,7 @@ export default function ExamModal({ examId, mode = 'exam', onClose, onDone, onPr
               Проходной балл: {result.minScore}. Попытка {result.attempts} из {result.attemptLimit || attemptLimit}.
               {result.durationSec ? ` Время: ${fmtDuration(result.durationSec)}.` : ''}
               {!result.passed && result.attemptsLeft > 0 ? ` Осталось попыток: ${result.attemptsLeft}.` : ''}
+              {!result.passed && result.attemptsLeft > 0 && result.nextAt > 0 ? ` Следующая попытка не раньше ${new Date(result.nextAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}.` : ''}
               {!result.passed && result.attemptsLeft === 0 ? ' Лимит попыток исчерпан.' : ''}
             </p>
             <MistakesList mistakes={result.mistakes} />
@@ -324,6 +332,24 @@ export default function ExamModal({ examId, mode = 'exam', onClose, onDone, onPr
           </div>
         )}
       </section>
+    </div>
+  );
+}
+
+function ConfettiBurst() {
+  const pieces = Array.from({ length: 28 }, (_, i) => i);
+  const colors = ['#2563eb', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4'];
+  return (
+    <div className="confetti" aria-hidden="true">
+      {pieces.map(i => (
+        <span key={i} style={{
+          left: `${(i * 37) % 100}%`,
+          background: colors[i % colors.length],
+          animationDelay: `${(i % 7) * 0.07}s`,
+          animationDuration: `${0.9 + (i % 5) * 0.18}s`,
+          transform: `rotate(${(i * 47) % 360}deg)`,
+        }} />
+      ))}
     </div>
   );
 }

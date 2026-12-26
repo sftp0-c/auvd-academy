@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import { getDb, saveDb } from '@/lib/store';
 import { getSessionUser, uid } from '@/lib/auth';
+import { canSee } from '@/lib/roles';
 
-const ATTEMPT_LIMIT = 3;
-const RETRY_DELAY = 60 * 60 * 1000;
+const DEFAULT_ATTEMPT_LIMIT = 3;
+const DEFAULT_RETRY_DELAY_MIN = 60;
 const SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const TRAIN_TTL_MS = 2 * 60 * 60 * 1000;
 
@@ -30,29 +31,49 @@ function shuffle(arr) {
   return a;
 }
 
-function makeAttempt(db, userId, exam) {
-  const qOrder = shuffle(exam.questions.map(q => q.id));
+function examSettings(exam) {
+  const spec = exam.spec || {};
+  const total = (exam.questions || []).length;
+  const rawCount = Number(spec.questionCount) || 0;
+  const questionCount = rawCount > 0 ? Math.min(rawCount, total) : total;
+  const attemptLimit = Math.max(1, Math.min(20, Math.round(Number(spec.attemptLimit) || DEFAULT_ATTEMPT_LIMIT)));
+  const retryMin = Number.isFinite(Number(spec.retryDelayMin)) ? Math.max(0, Math.min(24 * 60, Math.round(Number(spec.retryDelayMin)))) : DEFAULT_RETRY_DELAY_MIN;
+  const retryDelay = retryMin * 60 * 1000;
+  const timeLimitMin = Math.max(0, Math.round(Number(spec.timeLimitMin) || 0));
+  const passPercent = Math.max(0, Math.min(100, Math.round(Number(spec.passPercent) || 0)));
+  // порог: если задан процент — считаем от количества вопросов в билете; иначе — minScore (старое поведение)
+  const minScore = passPercent > 0
+    ? Math.max(1, Math.ceil((questionCount * passPercent) / 100))
+    : Math.max(0, Math.min(questionCount, Math.round(Number(spec.minScore) || 0)));
+  return { total, questionCount, attemptLimit, retryDelay, retryMin, timeLimitMin, passPercent, minScore };
+}
+
+function makeAttempt(db, userId, exam, cfg) {
+  const pool = exam.questions.map(q => q.id);
+  const picked = shuffle(pool).slice(0, Math.max(1, Math.min(cfg.questionCount, pool.length)));
   const optionMaps = {};
   const answerKey = {};
-  for (const q of exam.questions) {
+  const byId = Object.fromEntries(exam.questions.map(q => [q.id, q]));
+  for (const id of picked) {
+    const q = byId[id];
+    if (!q) continue;
     const idx = shuffle(q.options.map((_, i) => i));
-    optionMaps[q.id] = idx;
-    answerKey[q.id] = idx.indexOf(q.answer);
+    optionMaps[id] = idx;
+    answerKey[id] = idx.indexOf(q.answer);
   }
-  const session = { id: uid(), qOrder, optionMaps, answerKey, createdAt: Date.now() };
+  const session = { id: uid(), qOrder: picked, optionMaps, answerKey, createdAt: Date.now(), questionCount: picked.length };
   db.attemptSessions = db.attemptSessions || {};
   db.attemptSessions[stateKey(userId, exam.spec.id)] = session;
   return session;
 }
 
-function getValidAttemptSession(db, userId, exam, now) {
+function getValidAttemptSession(db, userId, exam, now, cfg) {
   const session = (db.attemptSessions || {})[stateKey(userId, exam.spec.id)];
   if (!session) return null;
-  const timeLimitMin = Number(exam.spec.timeLimitMin) || 0;
-  const maxAge = timeLimitMin > 0 ? timeLimitMin * 60_000 + 60_000 : SESSION_MAX_AGE_MS;
+  const maxAge = cfg.timeLimitMin > 0 ? cfg.timeLimitMin * 60_000 + 60_000 : SESSION_MAX_AGE_MS;
   if (now - (session.createdAt || 0) > maxAge) return null;
   const examIds = new Set(exam.questions.map(q => q.id));
-  if (!Array.isArray(session.qOrder) || session.qOrder.length !== examIds.size) return null;
+  if (!Array.isArray(session.qOrder) || !session.qOrder.length) return null;
   for (const id of session.qOrder) {
     if (!examIds.has(id)) return null;
   }
@@ -78,11 +99,18 @@ export async function GET(request) {
   const mode = request.nextUrl.searchParams.get('mode');
   const exam = (db.exams || []).find(e => e.spec.id === examId);
   if (!exam) return NextResponse.json({ error: 'Экзамен не найден' }, { status: 404 });
+  const card = (db.content || []).find(c => c.id === examId || (c.type === 'exam' && c.url === examId));
+  if (card && card.published !== false && !canSee(user.role, card.access) && user.role !== 'admin') {
+    return NextResponse.json({ error: 'Этот экзамен недоступен для вашей роли' }, { status: 403 });
+  }
 
   const now = Date.now();
+  const cfg = examSettings(exam);
 
   if (mode === 'train') {
-    const count = Math.min(Math.max(Number(request.nextUrl.searchParams.get('count')) || 10, 3), exam.questions.length);
+    const poolSize = exam.questions.length;
+    const reqCount = Number(request.nextUrl.searchParams.get('count')) || 10;
+    const count = Math.max(1, Math.min(reqCount, poolSize));
     const picked = shuffle(exam.questions).slice(0, count);
     const optionMaps = {};
     const answerKey = {};
@@ -104,38 +132,43 @@ export async function GET(request) {
     };
     saveDb(db);
     return NextResponse.json({
-      spec: exam.spec,
+      spec: { ...exam.spec, minScore: cfg.minScore, questionCount: poolSize },
       mode: 'train',
       trainId,
       questions,
-      total: exam.questions.length,
+      total: poolSize,
+      poolSize,
     }, { headers: { 'Cache-Control': 'no-store' } });
   }
 
   const state = getState(db, user.id, examId);
-  const attemptLimit = ATTEMPT_LIMIT + (Number(state.extraAttempts) || 0);
+  const attemptLimit = cfg.attemptLimit + (Number(state.extraAttempts) || 0);
   const blocked = state.passed ? false : (state.attempts >= attemptLimit || state.nextAt > now);
   const attemptsLeft = Math.max(0, attemptLimit - state.attempts);
-  const timeLimitMin = Number(exam.spec.timeLimitMin) || 0;
+  const baseInfo = {
+    spec: { ...exam.spec, minScore: cfg.minScore, questionCount: cfg.questionCount, attemptLimit: cfg.attemptLimit, retryDelayMin: cfg.retryMin, passPercent: cfg.passPercent },
+    minScore: cfg.minScore,
+    attempts: state.attempts,
+    attemptLimit,
+    nextAt: state.nextAt,
+    blocked,
+    passed: state.passed,
+    attemptsLeft,
+    timeLimitMin: cfg.timeLimitMin,
+    questionCount: cfg.questionCount,
+    poolSize: cfg.total,
+    passPercent: cfg.passPercent,
+    retryDelayMin: cfg.retryMin,
+    serverNow: now,
+  };
 
   if (blocked) {
-    return NextResponse.json({
-      spec: exam.spec,
-      questions: [],
-      attempts: state.attempts,
-      attemptLimit,
-      nextAt: state.nextAt,
-      blocked: true,
-      passed: state.passed,
-      attemptsLeft,
-      timeLimitMin,
-      serverNow: now,
-    }, { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json({ ...baseInfo, questions: [] }, { headers: { 'Cache-Control': 'no-store' } });
   }
 
-  let session = getValidAttemptSession(db, user.id, exam, now);
+  let session = getValidAttemptSession(db, user.id, exam, now, cfg);
   if (!session) {
-    session = makeAttempt(db, user.id, exam);
+    session = makeAttempt(db, user.id, exam, cfg);
     saveDb(db);
   }
 
@@ -150,19 +183,11 @@ export async function GET(request) {
     }));
 
   return NextResponse.json({
-    spec: exam.spec,
+    ...baseInfo,
     questions,
-    attempts: state.attempts,
-    attemptLimit,
-    nextAt: state.nextAt,
-    blocked: false,
-    passed: state.passed,
-    attemptsLeft,
-    timeLimitMin,
     attemptId: session.id || String(session.createdAt),
     attemptCreatedAt: session.createdAt,
-    expiresAt: timeLimitMin > 0 ? session.createdAt + timeLimitMin * 60_000 : 0,
-    serverNow: now,
+    expiresAt: cfg.timeLimitMin > 0 ? session.createdAt + cfg.timeLimitMin * 60_000 : 0,
   }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
@@ -183,7 +208,7 @@ export async function POST(request) {
 
   const exam = (db.exams || []).find(e => e.spec.id === body.examId);
   if (!exam) return NextResponse.json({ error: 'Экзамен не найден' }, { status: 404 });
-
+  const cfg = examSettings(exam);
   const now = Date.now();
 
   if (body.mode === 'train') {
@@ -218,7 +243,7 @@ export async function POST(request) {
   }
 
   const state = getState(db, user.id, body.examId);
-  const attemptLimit = ATTEMPT_LIMIT + (Number(state.extraAttempts) || 0);
+  const attemptLimit = cfg.attemptLimit + (Number(state.extraAttempts) || 0);
 
   if (state.passed) {
     return NextResponse.json({ error: 'Экзамен уже сдан' }, { status: 409 });
@@ -232,15 +257,21 @@ export async function POST(request) {
 
   const answers = body.answers || {};
   const session = (db.attemptSessions || {})[stateKey(user.id, body.examId)] || null;
-  const timeLimitMin = Number(exam.spec.timeLimitMin) || 0;
   const durationSec = session ? Math.max(0, Math.round((now - (session.createdAt || now)) / 1000)) : 0;
-  const timedOut = Boolean(body.timedOut || (session && timeLimitMin > 0 && durationSec > timeLimitMin * 60 + 30));
+  const timedOut = Boolean(body.timedOut || (session && cfg.timeLimitMin > 0 && durationSec > cfg.timeLimitMin * 60 + 30));
+
+  // вопросы билета: если сессия есть — только выданные вопросы, иначе (ручной вызов) — весь пул
+  const examById = new Map(exam.questions.map(q => [q.id, q]));
+  const ticketIds = session && Array.isArray(session.qOrder) && session.qOrder.length
+    ? session.qOrder.filter(id => examById.has(id))
+    : exam.questions.map(q => q.id);
+  const ticketQuestions = ticketIds.map(id => examById.get(id));
 
   const mistakes = [];
   let score = 0;
   db.questionStats = db.questionStats || {};
 
-  for (const q of exam.questions) {
+  for (const q of ticketQuestions) {
     const optMap = session?.optionMaps?.[q.id] || q.options.map((_, i) => i);
     const rendered = optMap.map(i => q.options[i]);
     const correctIdx = session && q.id in (session.answerKey || {}) ? Number(session.answerKey[q.id]) : q.answer;
@@ -266,8 +297,8 @@ export async function POST(request) {
     }
   }
 
-  const maxScore = exam.questions.length;
-  const minScore = exam.spec.minScore;
+  const maxScore = ticketQuestions.length;
+  const minScore = cfg.minScore;
   const passed = score >= minScore;
 
   state.attempts += 1;
@@ -276,7 +307,7 @@ export async function POST(request) {
     state.passed = true;
     state.nextAt = 0;
   } else {
-    state.nextAt = state.attempts >= attemptLimit ? 0 : now + RETRY_DELAY;
+    state.nextAt = state.attempts >= attemptLimit ? 0 : now + cfg.retryDelay;
   }
 
   if (db.attemptSessions) delete db.attemptSessions[stateKey(user.id, body.examId)];
@@ -319,5 +350,7 @@ export async function POST(request) {
     attempts: state.attempts,
     attemptLimit,
     attemptsLeft: Math.max(0, attemptLimit - state.attempts),
+    nextAt: state.nextAt,
+    retryDelayMin: cfg.retryMin,
   });
 }

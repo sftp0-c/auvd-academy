@@ -3,6 +3,7 @@ import { getDb, saveDb, DEFAULT_SETTINGS, DEFAULT_CRITERIA } from '@/lib/store';
 import { getSessionUser, uid } from '@/lib/auth';
 import { can } from '@/lib/permissions';
 import { audit, notify } from '@/lib/audit';
+import { ACCESS_VALUES, USER_ROLE_VALUES } from '@/lib/roles';
 
 const ok = (message = 'Сохранено') => NextResponse.json({ ok: true, message });
 const err = (error, status = 400) => NextResponse.json({ error }, { status });
@@ -32,7 +33,7 @@ export async function POST(request) {
       description: str(body.description, 500).trim(),
       body: str(body.body, 20000),
       url: str(body.url, 500).trim(),
-      access: ['public', 'cadet', 'instructor', 'leadership', 'admin'].includes(body.access) ? body.access : 'public',
+      access: ['public', 'cadet', 'cadet1', 'cadet2', 'instructor', 'leadership', 'admin'].includes(body.access) ? body.access : 'public',
       pinned: !!body.pinned,
       published: body.published !== false,
       cover: str(body.cover, 500),
@@ -97,7 +98,7 @@ export async function POST(request) {
       description: str(body.description, 500).trim(),
       body: str(body.body, 100000),
       url: str(body.url, 500).trim(),
-      access: ['public', 'cadet', 'instructor', 'leadership', 'admin'].includes(body.access) ? body.access : 'cadet',
+      access: ['public', 'cadet', 'cadet1', 'cadet2', 'instructor', 'leadership', 'admin'].includes(body.access) ? body.access : 'cadet',
       cover: str(body.cover, 500),
       published: body.published !== false,
       attachments: Array.isArray(body.attachments) ? body.attachments.slice(0, 20) : [],
@@ -165,6 +166,8 @@ export async function POST(request) {
       db.interviewQuestions.push({ id: uid(), text, category });
       audit(db, user, 'question:create', text.slice(0, 60));
     }
+    ex.spec.maxScore = ex.questions.length;
+    if (!(Number(ex.spec.questionCount) > 0)) ex.spec.questionCount = ex.questions.length;
     saveDb(db);
     return ok('Вопрос сохранён');
   }
@@ -210,16 +213,53 @@ export async function POST(request) {
     if (!title) return err('Укажите название экзамена');
     const minScore = Math.max(0, Number(body.minScore) || 0);
     const timeLimitMin = Math.max(0, Math.min(240, Math.round(Number(body.timeLimitMin) || 0)));
+    const questionCount = Math.max(0, Math.min(500, Math.round(Number(body.questionCount) || 0)));
+    const attemptLimit = Math.max(1, Math.min(20, Math.round(Number(body.attemptLimit) || 3)));
+    const retryRaw = body.retryDelayMin;
+    const retryDelayMin = Number.isFinite(Number(retryRaw)) ? Math.max(0, Math.min(1440, Math.round(Number(retryRaw)))) : 60;
+    const passPercent = Math.max(0, Math.min(100, Math.round(Number(body.passPercent) || 0)));
     if (body.id) {
       const ex = db.exams.find(e => e.spec.id === body.id);
       if (!ex) return err('Экзамен не найден', 404);
       ex.spec.title = title;
       ex.spec.minScore = minScore;
       ex.spec.timeLimitMin = timeLimitMin;
+      ex.spec.questionCount = questionCount;
+      ex.spec.attemptLimit = attemptLimit;
+      ex.spec.retryDelayMin = retryDelayMin;
+      ex.spec.passPercent = passPercent;
+      ex.spec.maxScore = ex.questions.length;
+      // синхронизируем карточку экзамена в материалах (название / доступ / публикация)
+      const card = db.content.find(c => c.id === ex.spec.id || (c.type === 'exam' && c.url === ex.spec.id));
+      if (card) {
+        card.title = title;
+        if (ACCESS_VALUES.includes(body.access)) card.access = body.access;
+        if ('published' in body) card.published = body.published !== false;
+        if ('description' in body) card.description = str(body.description, 500).trim();
+        card.updatedAt = Date.now();
+      }
       audit(db, user, 'exam:edit', title);
     } else {
       const id = 'exam-' + uid().slice(0, 8);
-      db.exams.push({ spec: { id, title, maxScore: 0, minScore, timeLimitMin }, questions: [] });
+      db.exams.push({ spec: { id, title, maxScore: 0, minScore, timeLimitMin, questionCount, attemptLimit, retryDelayMin, passPercent }, questions: [] });
+      // создаём карточку в материалах, чтобы экзамен появился в разделе «Экзамены»
+      const access = ACCESS_VALUES.includes(body.access) ? body.access : 'cadet';
+      db.content.push({
+        id,
+        type: 'exam',
+        title,
+        description: str(body.description, 500).trim() || 'Проверка знаний по курсу',
+        body: '',
+        url: id,
+        access,
+        cover: '',
+        published: body.published !== false,
+        attachments: [],
+        order: db.content.length,
+        createdBy: user.id,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
       audit(db, user, 'exam:create', title);
     }
     saveDb(db);
@@ -231,6 +271,7 @@ export async function POST(request) {
     const idx = db.exams.findIndex(e => e.spec.id === body.id);
     if (idx < 0) return err('Экзамен не найден', 404);
     const [ex] = db.exams.splice(idx, 1);
+    db.content = (db.content || []).filter(c => !(c.id === ex.spec.id || (c.type === 'exam' && c.url === ex.spec.id)));
     audit(db, user, 'exam:delete', ex.spec.title);
     saveDb(db);
     return ok('Экзамен удалён');
@@ -268,6 +309,7 @@ export async function POST(request) {
     const idx = ex.questions.findIndex(q => q.id === body.id);
     if (idx < 0) return err('Вопрос не найден', 404);
     ex.questions.splice(idx, 1);
+    ex.spec.maxScore = ex.questions.length;
     audit(db, user, 'exam:question:delete', ex.spec.title);
     saveDb(db);
     return ok('Вопрос удалён');
@@ -291,6 +333,8 @@ export async function POST(request) {
     }
     if (!clean.length) return err('В файле нет корректных вопросов');
     ex.questions = clean;
+    ex.spec.maxScore = clean.length;
+    if (!(Number(ex.spec.questionCount) > 0)) ex.spec.questionCount = clean.length;
     audit(db, user, 'exam:import', `${ex.spec.title}: ${clean.length} вопросов`);
     saveDb(db);
     return ok(`Импортировано вопросов: ${clean.length}`);
@@ -345,8 +389,11 @@ export async function POST(request) {
     const title = str(body.title, 120).trim();
     const text = str(body.text, 1000).trim();
     if (!title || !text) return err('Укажите заголовок и текст уведомления');
-    const scope = ['all', 'cadet', 'instructor', 'leadership'].includes(body.scope) ? body.scope : 'all';
-    const targets = (db.users || []).filter(u => scope === 'all' || u.role === scope);
+    const scope = ['all', 'cadet', 'cadet1', 'cadet2', 'instructor', 'leadership'].includes(body.scope) ? body.scope : 'all';
+    const targets = (db.users || []).filter(u => !u.archived && (
+      scope === 'all' ||
+      (scope === 'cadet' ? ['cadet', 'cadet1', 'cadet2'].includes(u.role) : u.role === scope)
+    ));
     if (!targets.length) return err('Нет пользователей для рассылки');
     for (const u of targets) notify(db, u.id, title, text);
     audit(db, user, 'broadcast', `${title} → ${targets.length} получателей`);
@@ -358,8 +405,10 @@ export async function POST(request) {
   if (action === 'settings:save') {
     if (!can(role, 'settings:edit', db) && role !== 'admin') return err('Недостаточно прав', 403);
     const s = db.settings || { ...DEFAULT_SETTINGS };
-    const keys = ['heroTitle', 'heroNote', 'heroLabel', 'heroSerial', 'brandTitle', 'brandSub', 'atlasGreeting', 'footerNote', 'announcement'];
+    const keys = ['heroTitle', 'heroNote', 'heroLabel', 'heroSerial', 'brandTitle', 'brandSub', 'atlasGreeting', 'footerNote', 'announcement', 'mapImage', 'mapTitle', 'mapNote', 'offPeakNote'];
     for (const k of keys) if (k in body) s[k] = str(body[k], 2000);
+    for (const k of ['registerOpen', 'hideGradients', 'tourEnabled']) if (k in body) s[k] = body[k] !== false;
+    if (!String(s.mapImage || '').trim()) s.mapImage = '/maps/tagansky-law-map.png';
     if (Array.isArray(body.courses)) {
       s.courses = body.courses.map(c => str(c, 200).trim()).filter(Boolean).slice(0, 30);
       if (!s.courses.length) s.courses = DEFAULT_SETTINGS.courses;
@@ -371,6 +420,35 @@ export async function POST(request) {
     audit(db, user, 'settings:save', 'Настройки сайта');
     saveDb(db);
     return ok('Настройки сохранены');
+  }
+
+  /* ================= SYSTEM / DEV JSON (расширенные правки) ================= */
+  if (action === 'system:save') {
+    if (role !== 'admin') return err('Недостаточно прав', 403);
+    const allowed = ['settings', 'ranks', 'mapPoints', 'permissions', 'criteria', 'interviewQuestions', 'exams', 'content'];
+    const merged = [];
+    for (const key of allowed) {
+      if (!(key in body) || body[key] === undefined) continue;
+      db[key] = body[key];
+      merged.push(key);
+    }
+    if (!merged.length) return err('Нет данных для сохранения');
+    audit(db, user, 'system:save', merged.join(', '));
+    saveDb(db);
+    return ok('Сохранено: ' + merged.join(', '));
+  }
+
+  if (action === 'cache:reset') {
+    if (role !== 'admin') return err('Недостаточно прав', 403);
+    // сброс зависших экзаменационных сессий и «застрявших» кулдаунов
+    db.attemptSessions = {};
+    db.trainSessions = {};
+    for (const k of Object.keys(db.examState || {})) {
+      db.examState[k].nextAt = 0;
+    }
+    audit(db, user, 'cache:reset', 'Сброс активных сессий и кулдаунов');
+    saveDb(db);
+    return ok('Активные попытки и кулдауны сброшены');
   }
 
   /* ================= PERMISSIONS ================= */
@@ -427,8 +505,13 @@ export async function GET(request) {
 
   if (what === 'analytics') {
     if (user.role !== 'admin' && user.role !== 'leadership') return err('Недостаточно прав', 403);
-    const users = db.users || [];
-    const results = db.results || [];
+    const days = Math.max(0, Math.min(3650, Number(url.searchParams.get('days')) || 0));
+    const since = days > 0 ? Date.now() - days * 86400000 : 0;
+    const inRange = ts => !since || (Number(ts) || 0) >= since;
+    const users = (db.users || []).filter(u => inRange(u.createdAt || u.lastActiveAt || 0) || !since);
+    const results = (db.results || []).filter(r => inRange(r.createdAt));
+    const allUsers = db.users || [];
+    const allResults = db.results || [];
     const content = db.content || [];
     const byExam = {};
     for (const r of results) {
@@ -460,14 +543,20 @@ export async function GET(request) {
     hardQuestions.sort((a, b) => b.wrongPct - a.wrongPct || b.wrong - a.wrong);
     return NextResponse.json({
       counts: {
-        users: users.length,
-        cadets: users.filter(u => u.role === 'cadet').length,
+        users: allUsers.length,
+        cadets: allUsers.filter(u => ['cadet', 'cadet1', 'cadet2'].includes(u.role)).length,
+        cadets1: allUsers.filter(u => u.role === 'cadet1').length,
+        cadets2: allUsers.filter(u => u.role === 'cadet2').length,
+        staff: allUsers.filter(u => ['instructor', 'leadership', 'admin'].includes(u.role)).length,
+        archived: allUsers.filter(u => u.archived).length,
         content: content.length,
         exams: (db.exams || []).length,
         applications: (db.applications || []).length,
         reports: (db.reports || []).length,
-        results: results.length,
+        results: allResults.length,
+        resultsRange: results.length,
       },
+      days,
       byExam,
       recentResults: results.slice(-20).reverse(),
       atlasUnanswered,

@@ -16,8 +16,9 @@ function norm(s) {
 }
 
 function effectiveRankOf(user) {
-  return (user?.role === 'cadet' && (!user?.rank || user.rank === 'Курсант'))
-    ? 'Рядовой'
+  const def = user?.role === 'cadet2' ? 'Младший Сержант' : 'Рядовой';
+  return (['cadet', 'cadet1', 'cadet2'].includes(user?.role) && (!user?.rank || user.rank === 'Курсант'))
+    ? def
     : (user?.rank || '');
 }
 
@@ -279,7 +280,7 @@ export async function POST(request) {
 
   if (action === 'member:role') {
     if (!isAdmin(user.role)) return err('Недостаточно прав', 403);
-    const roles = ['cadet', 'instructor', 'leadership', 'admin'];
+    const roles = ['cadet', 'cadet1', 'cadet2', 'instructor', 'leadership', 'admin'];
     if (!roles.includes(body.role)) return err('Недопустимая роль');
     const prev = target.role;
     target.role = body.role;

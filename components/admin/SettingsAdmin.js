@@ -24,7 +24,9 @@ function BroadcastPanel({ adminAction }) {
       <label className="field">Кому
         <select value={scope} onChange={e => setScope(e.target.value)}>
           <option value="all">Всем</option>
-          <option value="cadet">Курсантам</option>
+          <option value="cadet">Всем курсантам (1 и 2 курс)</option>
+          <option value="cadet1">Академистам 1 курса</option>
+          <option value="cadet2">Академистам 2 курса</option>
           <option value="instructor">Инструкторам</option>
           <option value="leadership">Руководству</option>
         </select>
@@ -80,6 +82,16 @@ export default function SettingsAdmin({ data, adminAction, reload, admin }) {
         <label className="field">Подпись в футере<input value={s.footerNote || ''} onChange={e => setS({ ...s, footerNote: e.target.value })} /></label>
         <label className="field">Курсы для заявок <small>По одному на строку</small>
           <textarea rows={4} value={coursesText} onChange={e => setCoursesText(e.target.value)} /></label>
+        <div className="form-grid">
+          <label className="field" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input type="checkbox" checked={s.tourEnabled !== false} onChange={e => setS({ ...s, tourEnabled: e.target.checked })} />
+            Показывать интерактивное обучение новым пользователям
+          </label>
+          <label className="field" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input type="checkbox" checked={s.hideGradients === true} onChange={e => setS({ ...s, hideGradients: e.target.checked })} />
+            Спокойный фон (без градиентов)
+          </label>
+        </div>
         {admin && (
           <label className="field">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>

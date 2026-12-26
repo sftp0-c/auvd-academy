@@ -2,15 +2,26 @@
 
 import { useState } from 'react';
 import { ChevronDown, ChevronUp, Pencil, Save, Trash2 } from 'lucide-react';
-import { ROLE_LABELS, TYPE_LABELS, renderMarkdown } from './constants';
+import { ROLE_LABELS, TYPE_LABELS, ACCESS_OPTIONS, accessLabel, renderMarkdown } from './constants';
+import { Copy, Search } from 'lucide-react';
 
 const EMPTY = { id: '', type: 'lecture', title: '', description: '', body: '', url: '', access: 'cadet', cover: '', published: true };
 
 export default function ContentAdmin({ data, adminAction, reload }) {
-  const all = (data.allContent || []).filter(c => c.type !== 'news');
+  const all = (data.allContent || []).filter(c => c.type !== 'news' && c.type !== 'exam');
   const [form, setForm] = useState(EMPTY);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(false);
+  const [q, setQ] = useState('');
+  const [typeFilter, setTypeFilter] = useState('all');
+  const [accessFilter, setAccessFilter] = useState('all');
+  const shown = all.filter(c => {
+    if (typeFilter !== 'all' && c.type !== typeFilter) return false;
+    if (accessFilter !== 'all' && c.access !== accessFilter) return false;
+    const s = q.trim().toLowerCase();
+    if (!s) return true;
+    return `${c.title} ${c.description || ''} ${c.body || ''}`.toLowerCase().includes(s);
+  });
 
   const save = async () => {
     setBusy(true);
@@ -45,7 +56,7 @@ export default function ContentAdmin({ data, adminAction, reload }) {
           </label>
           <label className="field">Доступ
             <select value={form.access} onChange={e => setForm({ ...form, access: e.target.value })}>
-              {['public', 'cadet', 'instructor', 'leadership', 'admin'].map(v => <option key={v} value={v}>{ROLE_LABELS[v]}</option>)}
+              {ACCESS_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
             </select>
           </label>
         </div>
@@ -75,15 +86,31 @@ export default function ContentAdmin({ data, adminAction, reload }) {
       </div>
       <div className="panel">
         <h2>Материалы <span className="count">{all.length}</span></h2>
-        {all.map(c => (
+        <div className="users-toolbar">
+          <label className="searchbox" style={{ flex: 1, minWidth: 160 }}>
+            <Search size={15} />
+            <input placeholder="Поиск по названию и тексту..." value={q} onChange={e => setQ(e.target.value)} />
+          </label>
+          <select value={typeFilter} onChange={e => setTypeFilter(e.target.value)} aria-label="Тип">
+            <option value="all">Все типы</option>
+            {['lecture', 'guide', 'junior'].map(v => <option key={v} value={v}>{TYPE_LABELS[v]}</option>)}
+          </select>
+          <select value={accessFilter} onChange={e => setAccessFilter(e.target.value)} aria-label="Доступ">
+            <option value="all">Любой доступ</option>
+            {ACCESS_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+          </select>
+        </div>
+        {shown.map(c => (
           <div className="list-row wrap" key={c.id}>
-            <span className="grow"><b>{c.title}</b><small>{TYPE_LABELS[c.type]} · {ROLE_LABELS[c.access]}{c.published === false ? ' · черновик' : ''}</small></span>
+            <span className="grow"><b>{c.title}</b><small>{TYPE_LABELS[c.type]} · {accessLabel(c.access)}{c.published === false ? ' · черновик' : ''}</small></span>
             <button className="btn-mini" title="Выше" onClick={() => move(c.id, -1)}><ChevronUp size={13} /></button>
             <button className="btn-mini" title="Ниже" onClick={() => move(c.id, 1)}><ChevronDown size={13} /></button>
+            <button className="btn-mini" title="Дублировать" onClick={() => setForm({ ...c, id: '', title: c.title + ' (копия)', published: false })}><Copy size={13} /></button>
             <button className="btn-mini" onClick={() => setForm({ ...c, published: c.published !== false, cover: c.cover || '' })}><Pencil size={13} /></button>
             <button className="btn-mini danger" onClick={async () => { if (confirm(`Удалить «${c.title}»?`)) { await adminAction('content:delete', { id: c.id }); await reload(); } }}><Trash2 size={13} /></button>
           </div>
         ))}
+        {!shown.length && <div className="empty">Ничего не найдено.</div>}
       </div>
     </div>
   );

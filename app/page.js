@@ -5,7 +5,7 @@ import Link from 'next/link';
 import {
   ArrowRight, Bell, BookMarked, BookOpen, BrainCircuit, CalendarDays,
   ClipboardCheck, FileSpreadsheet, FileText, GraduationCap, LayoutDashboard,
-  LogOut, Medal, Menu, Moon, Radio, Scale, Search, Settings2, Shield, Sun, Target,
+  LogOut, Map as MapIcon, Medal, Menu, Moon, Radio, Scale, Search, Settings2, Shield, Sparkles, Sun, Target,
   UserCheck, X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/basePath';
@@ -29,6 +29,8 @@ import NotificationsPanel from '@/components/NotificationsPanel';
 import Teaser from '@/components/Teaser';
 import DossierTab from '@/components/DossierTab';
 import FloatingTimer from '@/components/FloatingTimer';
+import Tour from '@/components/Tour';
+import MapTab from '@/components/MapTab';
 import { ROLE_LABELS, SearchBox, SectionHead, fmtDate, fmtDuration, initials } from '@/components/ui';
 
 const NAV = [
@@ -37,6 +39,7 @@ const NAV = [
   { id: 'exams', label: 'Экзамены', icon: ClipboardCheck },
   { id: 'kb', label: 'База знаний', icon: Scale },
   { id: 'cheat', label: 'Шпаргалка', icon: BookMarked },
+  { id: 'map', label: 'Карта', icon: MapIcon },
   { id: 'materials', label: 'Материалы', icon: FileText },
   { id: 'requests', label: 'Заявки на курсы', icon: GraduationCap },
   { id: 'reports', label: 'Отчёты о лекциях', icon: FileSpreadsheet },
@@ -83,6 +86,29 @@ export default function AcademyApp() {
   const [atlasActiveTool, setAtlasActiveTool] = useState('chat');
   const [dossierMemberId, setDossierMemberId] = useState(null);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [adminTab, setAdminTab] = useState('');
+  const [tabPulse, setTabPulse] = useState(0);
+
+  // обработка события «открыть админку на вкладке» (например из RanksTab «Редактировать правила»)
+  useEffect(() => {
+    const onOpenAdmin = e => {
+      setAdminTab(e?.detail || '');
+      setTab('admin');
+      setMenuOpen(false);
+      if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+    window.addEventListener('auvd:open-admin', onOpenAdmin);
+    return () => window.removeEventListener('auvd:open-admin', onOpenAdmin);
+  }, []);
+
+  // спокойный фон по настройке
+  useEffect(() => {
+    try {
+      if (data?.settings?.hideGradients) document.documentElement.setAttribute('data-calm', '1');
+      else document.documentElement.removeAttribute('data-calm');
+    } catch {}
+  }, [data?.settings?.hideGradients]);
 
   const flash = (msg, err = false) => {
     setNotice(msg);
@@ -101,6 +127,16 @@ export default function AcademyApp() {
       flash(e instanceof Error ? e.message : 'Ошибка загрузки', true);
     }
   }, []);
+
+  useEffect(() => {
+    if (!data?.member) return;
+    if (data.settings?.tourEnabled === false) return;
+    if (data.member.tourSeen) return;
+    const localSeen = (() => { try { return localStorage.getItem('auvd-tour-seen') === '1'; } catch { return false; } })();
+    if (localSeen) return;
+    const t = setTimeout(() => setTourOpen(true), 900);
+    return () => clearTimeout(t);
+  }, [data?.member?.id, data?.settings?.tourEnabled]);
 
   useEffect(() => {
     let alive = true;
@@ -469,6 +505,7 @@ export default function AcademyApp() {
               return (
                 <button
                   key={n.id}
+                  data-tour={`nav-${n.id}`}
                   className={`nav-item ${tab === n.id ? 'is-active' : ''}`}
                   onClick={() => go(n.id)}
                 >
@@ -503,8 +540,11 @@ export default function AcademyApp() {
 
             <div className="top-right">
               <span className="tag"><span className="pulse" />ТАГАНСКИЙ</span>
-              <button className="ghost-btn gs-trigger" type="button" onClick={() => setGsOpen(true)} title="Поиск (Ctrl+K)">
+              <button className="ghost-btn gs-trigger" type="button" data-tour="topbar-search" onClick={() => setGsOpen(true)} title="Поиск (Ctrl+K)">
                 <Search size={15} /> <span className="gs-trigger-label">Поиск</span> <kbd className="gs-trigger-kbd">Ctrl K</kbd>
+              </button>
+              <button className="ghost-btn tour-trigger" type="button" onClick={() => setTourOpen(true)} title="Обучение по сайту" aria-label="Обучение по сайту">
+                <Sparkles size={15} />
               </button>
               <button
                 className="ghost-btn"
@@ -519,6 +559,7 @@ export default function AcademyApp() {
                 <button
                   className="ghost-btn notif-btn"
                   type="button"
+                  data-tour="topbar-bell"
                   onClick={() => setNotifOpen(v => !v)}
                   title="Уведомления"
                   aria-label="Уведомления"
@@ -538,7 +579,7 @@ export default function AcademyApp() {
                     </span>
                     <span>
                       <b>{member.characterName || member.name}</b>
-                      <small>{member.staticId ? `${member.staticId} · ` : ''}{ROLE_LABELS[member.role]}</small>
+                      <small>{member.staticId ? `${member.staticId} · ` : ''}{ROLE_LABELS[member.role] || member.role}</small>
                     </span>
                   </button>
                   <button className="ghost-btn hide-mobile" type="button" onClick={logout} title="Выйти из аккаунта" aria-label="Выйти">
@@ -554,6 +595,7 @@ export default function AcademyApp() {
           </header>
 
           <main className="main">
+            <div key={tab} className="tab-anim">
             {notice && (
               <div className={`notice ${noticeErr ? 'is-error' : ''}`} role="status">
                 {notice}
@@ -620,6 +662,8 @@ export default function AcademyApp() {
                 </div>
               </>
             )}
+
+            {tab === 'map' && <MapTab />}
 
             {tab === 'cheat' && (
               <CheatSheet
@@ -719,7 +763,7 @@ export default function AcademyApp() {
               />
             )}
 
-            {tab === 'profile' && <ProfileTab data={data} go={go} reload={load} />}
+            {tab === 'profile' && <ProfileTab data={data} go={go} reload={load} onStartTour={() => setTourOpen(true)} />}
 
             {tab === 'admin' && (
               <AdminCenter
@@ -729,9 +773,12 @@ export default function AcademyApp() {
                 reload={load}
                 admin={admin}
                 onOpenDossier={openDossier}
+                initialTab={adminTab}
+                onConsumeInitialTab={() => setAdminTab('')}
               />
             )}
 
+            </div>
             <footer className="footer">
               <span><Shield size={13} /> АУВД · ТАГАНСКИЙ ОКРУГ</span>
               <span>{data?.settings?.footerNote || 'Учебный проект RMRP · 2026'}</span>
@@ -783,6 +830,20 @@ export default function AcademyApp() {
         hidden={tab === 'atlas' && atlasActiveTool === 'timer'}
         onOpen={() => openAtlasTool('timer')}
       />
+
+      {tourOpen && member && (
+        <Tour
+          role={member.role}
+          open={tourOpen}
+          busy={busy}
+          onClose={() => setTourOpen(false)}
+          onGo={id => { setTab(id); setMenuOpen(false); syncUrl({ tab: id }, true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+          onFinish={async () => {
+            try { localStorage.setItem('auvd-tour-seen', '1'); } catch {}
+            await postAction('tour:complete', { version: 'v2' });
+          }}
+        />
+      )}
 
       {notifOpen && member && (
         <NotificationsPanel

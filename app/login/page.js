@@ -11,6 +11,7 @@ export default function LoginPage() {
   const [staticId, setStaticId] = useState('');
   const [password, setPassword] = useState('');
   const [inviteCode, setInviteCode] = useState('');
+  const [role, setRole] = useState('cadet');
   const [inviteRequired, setInviteRequired] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -32,7 +33,7 @@ export default function LoginPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
           isRegister
-            ? { action: 'register', login, staticId, password, inviteCode }
+            ? { action: 'register', login, staticId, password, inviteCode, role }
             : { action: 'login', login, password }
         ),
       });
@@ -87,6 +88,16 @@ export default function LoginPage() {
                 placeholder={isRegister ? 'Не менее 6 символов' : 'Ваш пароль'}
               />
             </label>
+            {isRegister && (
+              <label className="field">
+                Кто вы
+                <select value={role} onChange={e => setRole(e.target.value)}>
+                  <option value="cadet1">Академист 1 курса</option>
+                  <option value="cadet2">Академист 2 курса</option>
+                  <option value="cadet">Курсант (без курса)</option>
+                </select>
+              </label>
+            )}
             {isRegister && inviteRequired && (
               <label className="field">
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>

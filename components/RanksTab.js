@@ -113,9 +113,16 @@ export default function RanksTab({ member, isStaff }) {
           <h1>Повышения и баллы</h1>
           <p>Система званий Академии УВД: курсы обучения, требования к повышению и журнал баллов за инструкторскую и не инструкторскую деятельность.</p>
         </div>
-        {me?.canJournal && (
-          <button className="btn btn-primary" onClick={openNew}><Plus size={16} /> Внести в журнал</button>
-        )}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {me?.canEditRanks && (
+            <a className="btn btn-ghost" href="#admin" onClick={e => { e.preventDefault(); window.dispatchEvent(new CustomEvent('auvd:open-admin', { detail: 'ranks' })); }}>
+              <Pencil size={15} /> Редактировать правила
+            </a>
+          )}
+          {me?.canJournal && (
+            <button className="btn btn-primary" onClick={openNew}><Plus size={16} /> Внести в журнал</button>
+          )}
+        </div>
       </div>
 
       {error && <div className="notice is-error">{error}<button onClick={() => setError('')}><X size={14} /></button></div>}

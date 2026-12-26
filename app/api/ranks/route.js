@@ -32,7 +32,8 @@ function buildRanksPayload(db, user) {
   const checks = (db.rankChecks && user?.id && db.rankChecks[user.id]) || {};
   const summary = journalSummary(ranks, my);
   // курсант без звания (или со значением по умолчанию «Курсант») начинает с «Рядовой»
-  const effectiveRank = (user?.role === 'cadet' && (!user?.rank || user.rank === 'Курсант')) ? 'Рядовой' : (user?.rank || '');
+  const defaultRankForRole = user?.role === 'cadet2' ? 'Младший Сержант' : 'Рядовой';
+  const effectiveRank = (['cadet', 'cadet1', 'cadet2'].includes(user?.role) && (!user?.rank || user.rank === 'Курсант')) ? defaultRankForRole : (user?.rank || '');
   const nr = nextRank(ranks, effectiveRank);
   const nextProgress = nr ? computeProgress(ranks, nr, { entries: my, checks: checks[nr.id] || {}, user }) : null;
 
@@ -58,6 +59,8 @@ function buildRanksPayload(db, user) {
     members: staff ? (db.users || []).map(publicMember) : [],
     promotions: staff ? (db.promotions || []).slice(-100).reverse() : [],
     canEditAll: isAdmin(user?.role) || can(user?.role, 'reports:edit', db),
+    canEditRanks: isAdmin(user?.role) || can(user?.role, 'ranks:edit', db),
+    defaultRanks: isAdmin(user?.role) || can(user?.role, 'ranks:edit', db) ? DEFAULT_RANKS : null,
   };
   return payload;
 }
@@ -208,7 +211,7 @@ export async function POST(request) {
 
   /* ---------- СПРАВОЧНИК ЗВАНИЙ И ДЕЯТЕЛЬНОСТИ (АДМИН) ---------- */
   if (action === 'ranks:save') {
-    if (!admin) return err('Недостаточно прав', 403);
+    if (!admin && !can(role, 'ranks:edit', db)) return err('Недостаточно прав', 403);
     const next = body.ranks;
     if (!next || typeof next !== 'object') return err('Некорректные данные');
     const cleanStep = (s, idx) => ({
@@ -244,7 +247,7 @@ export async function POST(request) {
   }
 
   if (action === 'ranks:reset') {
-    if (!admin) return err('Недостаточно прав', 403);
+    if (!admin && !can(role, 'ranks:edit', db)) return err('Недостаточно прав', 403);
     db.ranks = DEFAULT_RANKS;
     audit(db, user, 'ranks:reset', 'Сброс справочника');
     saveDb(db);
