@@ -10,6 +10,8 @@
 
 # local data (users, sessions, password hashes)
 /data/db.json
+/data/auvd.sqlite*
+/data/db.json.migrated.*
 
 # uploads made through the admin panel
 /public/uploads/*

@@ -143,6 +143,36 @@ export async function POST(request) {
     return NextResponse.json({ ok: true });
   }
 
+  if (action === 'onboarding:complete') {
+    const score = Math.max(0, Math.min(5, Number(body.score) || 0));
+    const total = Math.max(0, Math.min(5, Number(body.total) || 5));
+    user.onboardingDoneAt = Date.now();
+    user.onboardingScore = score;
+    user.onboardingTotal = total;
+    saveDb(db);
+    return NextResponse.json({ ok: true, message: 'Инструктаж отмечен как пройденный', onboardingDoneAt: user.onboardingDoneAt });
+  }
+
+  if (action === 'cadet:setProgress') {
+    if (!staff) return NextResponse.json({ error: 'Нет доступа' }, { status: 403 });
+    const memberId = String(body.memberId || '').trim();
+    const target = (db.users || []).find(u => u.id === memberId);
+    if (!target) return NextResponse.json({ error: 'Пользователь не найден' }, { status: 404 });
+    const stage = String(body.stage || '').trim().slice(0, 60);
+    const course = String(body.course || '').trim().slice(0, 60);
+    const note = String(body.note || '').trim().slice(0, 300);
+    target.cadetProgress = {
+      stage,
+      course,
+      note,
+      updatedAt: Date.now(),
+      updatedBy: user.name || user.characterName || 'Инструктор',
+      updatedById: user.id,
+    };
+    saveDb(db);
+    return NextResponse.json({ ok: true, message: 'Прогресс курсанта обновлён', cadetProgress: target.cadetProgress });
+  }
+
   if (action === 'application:create') {
     const course = String(body.course || '').trim();
     const note = String(body.note || '').trim().slice(0, 500);

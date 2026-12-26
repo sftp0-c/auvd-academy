@@ -6,3 +6,219 @@
 @import './styles/modules.css';
 @import './styles/extras.css';
 @import './styles/motion.css';
+
+/* Seasonal New Year FX */
+.seasonal-fx {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
+  overflow: hidden;
+}
+.seasonal-toggle {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255,255,255,0.18);
+  background: rgba(12, 26, 52, 0.72);
+  color: #eef6ff;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0,0,0,0.22);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+}
+.seasonal-toggle:hover { transform: translateY(-1px); }
+.seasonal-toggle.is-on {
+  border-color: rgba(140, 220, 255, 0.45);
+  box-shadow: 0 0 0 1px rgba(140,220,255,0.18), 0 10px 28px rgba(40,120,200,0.22);
+}
+.seasonal-toggle-label { white-space: nowrap; }
+.seasonal-snow { position: absolute; inset: 0; }
+.snowflake {
+  position: absolute;
+  top: -10%;
+  color: #eaf6ff;
+  text-shadow: 0 0 8px rgba(180, 225, 255, 0.55);
+  animation-name: seasonal-snow-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+  user-select: none;
+}
+@keyframes seasonal-snow-fall {
+  0% { transform: translate3d(0, -10vh, 0) rotate(0deg); }
+  100% { transform: translate3d(24px, 110vh, 0) rotate(180deg); }
+}
+.seasonal-garland {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 28px;
+  display: flex;
+  justify-content: space-evenly;
+  align-items: flex-start;
+  padding: 0 10px;
+}
+.garland-bulb {
+  width: 10px;
+  height: 14px;
+  border-radius: 0 0 10px 10px;
+  margin-top: 6px;
+  position: relative;
+  box-shadow: 0 0 10px currentColor;
+  animation: garland-glow 1.8s ease-in-out infinite alternate;
+}
+.garland-bulb::before {
+  content: '';
+  position: absolute;
+  top: -4px;
+  left: 1px;
+  right: 1px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(60,60,60,0.8);
+}
+.garland-bulb.c0 { color: #ff6b6b; background: #ff6b6b; }
+.garland-bulb.c1 { color: #ffd166; background: #ffd166; }
+.garland-bulb.c2 { color: #7ee081; background: #7ee081; }
+.garland-bulb.c3 { color: #7cc8ff; background: #7cc8ff; }
+.garland-bulb.c4 { color: #d7a7ff; background: #d7a7ff; }
+@keyframes garland-glow {
+  0% { filter: brightness(0.7) saturate(0.8); transform: translateY(0); opacity: 0.65; }
+  100% { filter: brightness(1.35) saturate(1.1); transform: translateY(1px); opacity: 1; }
+}
+@media (max-width: 700px) {
+  .seasonal-toggle { right: 12px; bottom: 12px; padding: 10px 12px; }
+  .seasonal-toggle-label { display: none; }
+  .garland-bulb:nth-child(n+20) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .snowflake, .garland-bulb { animation: none !important; }
+}
+
+/* Grouped nav + livelier UI */
+.nav-group { display: flex; flex-direction: column; gap: 4px; }
+.nav-group-btn { width: 100%; }
+.nav-subitems {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0 6px 14px;
+  margin-left: 12px;
+  border-left: 1px solid rgba(120,160,255,0.16);
+}
+.nav-subitem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted, #9fb0d0);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+}
+.nav-subitem:hover { background: rgba(255,255,255,0.05); color: var(--text, #eef4ff); }
+.nav-subitem.is-active {
+  background: rgba(86, 140, 255, 0.14);
+  color: var(--text, #eef4ff);
+  box-shadow: inset 0 0 0 1px rgba(120,170,255,0.18);
+}
+.nav-subdot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: currentColor; opacity: 0.45; flex: 0 0 auto;
+}
+.nav-subitem.is-active .nav-subdot { opacity: 1; background: #8fd3ff; box-shadow: 0 0 0 3px rgba(143,211,255,0.12); }
+.nav-label { flex: 1; text-align: left; }
+
+.content-subnav {
+  margin: 4px 0 18px;
+  padding: 16px 18px;
+  border: 1px solid rgba(120,160,255,0.14);
+  border-radius: 18px;
+  background: linear-gradient(135deg, rgba(37, 72, 140, 0.28), rgba(18, 28, 52, 0.35));
+  box-shadow: 0 10px 28px rgba(0,0,0,0.12);
+}
+.content-subnav-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.content-subtab {
+  padding: 9px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255,255,255,0.1);
+  background: rgba(255,255,255,0.04);
+  color: var(--muted, #b7c6df);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: transform .15s ease, background .15s ease, border-color .15s ease;
+}
+.content-subtab:hover { transform: translateY(-1px); background: rgba(255,255,255,0.08); color: var(--text,#eef4ff); }
+.content-subtab.is-active {
+  background: linear-gradient(135deg, rgba(72,140,255,0.35), rgba(66,210,255,0.18));
+  border-color: rgba(120,190,255,0.35);
+  color: #f3f8ff;
+  box-shadow: 0 6px 18px rgba(40,100,200,0.2);
+}
+
+/* Livelier feel */
+.card, .panel {
+  transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
+}
+.card:hover, .panel:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 34px rgba(0,0,0,0.16);
+}
+.nav-item.is-active {
+  background: linear-gradient(135deg, rgba(74,132,255,0.22), rgba(40,190,255,0.10));
+  box-shadow: inset 0 0 0 1px rgba(120,180,255,0.16);
+}
+.hero {
+  position: relative;
+  overflow: hidden;
+}
+.hero::after {
+  content: '';
+  position: absolute;
+  right: -60px;
+  top: -60px;
+  width: 220px;
+  height: 220px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 30%, rgba(120,210,255,0.35), rgba(120,210,255,0));
+  pointer-events: none;
+}
+.section-head .overline, .overline {
+  letter-spacing: .12em;
+}
+.btn-primary {
+  box-shadow: 0 8px 20px rgba(54, 120, 255, 0.24);
+}
+.btn-primary:hover { transform: translateY(-1px); }
+.stat, .stat-card {
+  position: relative;
+  overflow: hidden;
+}
+.stat::before, .stat-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 100%;
+  height: 3px;
+  background: linear-gradient(90deg, #5ea8ff, #7ee0c8);
+  opacity: 0.75;
+}
+@media (max-width: 700px) {
+  .content-subnav { padding: 14px; }
+  .content-subtab { padding: 8px 12px; font-size: 12px; }
+}

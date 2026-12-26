@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Check, Copy, Users } from 'lucide-react';
+import { Check, Copy, RotateCcw, Users } from 'lucide-react';
 import { SectionHead, fmtDate } from './ui';
 
 export default function InterviewsTab({ data, candidate, setCandidate, scores, setScores, notes, setNotes, busy, postAction }) {
@@ -16,9 +16,55 @@ export default function InterviewsTab({ data, candidate, setCandidate, scores, s
   const maxTotal = criteria.reduce((s, c) => s + (Number(c.max) || 0), 0);
   const sc = criteria.map((_, i) => Number(scores[i] ?? 0));
 
+  const [quick, setQuick] = useState(() => criteria.map(() => 0));
+  const quickSafe = criteria.map((_, i) => Number(quick[i] ?? 0));
+  const quickTotal = quickSafe.reduce((a, b) => a + b, 0);
+  const quickPct = maxTotal ? Math.round((quickTotal / maxTotal) * 100) : 0;
+
   return (
     <>
       <SectionHead overline="КАДРОВЫЙ ОТБОР" title="Обзвоны" sub="Единые вопросы и проверяемый оценочный лист." />
+
+      <div className="panel" style={{ marginBottom: 16 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          <div>
+            <span className="overline">ИНСТРУКТОРАМ</span>
+            <h2 style={{ margin: '6px 0 4px' }}>Быстрый калькулятор баллов</h2>
+            <p className="muted" style={{ margin: 0 }}>Считайте баллы без заполнения кандидата и без сохранения протокола.</p>
+          </div>
+          <button type="button" className="btn btn-ghost" onClick={() => setQuick(criteria.map(() => 0))}>
+            <RotateCcw size={14} /> Сбросить
+          </button>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginTop: 14 }}>
+          {criteria.map((c, i) => (
+            <div key={c.id || i} style={{ border: '1px solid var(--line, rgba(255,255,255,0.08))', borderRadius: 12, padding: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+                <b style={{ fontSize: 13 }}>{c.title}</b>
+                <span className="muted" style={{ fontSize: 12 }}>{quickSafe[i]}/{c.max}</span>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {Array.from({ length: (Number(c.max) || 0) + 1 }, (_, n) => n).map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    className={`btn-mini ${quickSafe[i] === n ? 'active' : ''}`}
+                    style={{ minWidth: 34, justifyContent: 'center', padding: '6px 0', opacity: quickSafe[i] === n ? 1 : 0.85 }}
+                    onClick={() => setQuick(prev => { const next = criteria.map((_, idx) => Number(prev[idx] ?? 0)); next[i] = n; return next; })}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="total" style={{ marginTop: 14 }}>
+          <span>ИТОГ</span>
+          <strong>{quickTotal}/{maxTotal} <span className="muted" style={{ fontSize: 13, fontWeight: 500 }}>({quickPct}%)</span></strong>
+        </div>
+      </div>
+
       <div className="two-col">
         <div className="panel">
           <h2>Контрольные вопросы</h2>

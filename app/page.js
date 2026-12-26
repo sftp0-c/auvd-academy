@@ -6,7 +6,7 @@ import {
   ArrowRight, Bell, BookMarked, BookOpen, BrainCircuit, CalendarDays,
   ClipboardCheck, FileSpreadsheet, FileText, GraduationCap, LayoutDashboard,
   LogOut, Map as MapIcon, Medal, Menu, Moon, Radio, Scale, Search, Settings2, Shield, Sparkles, Sun, Target,
-  UserCheck, Vote, WifiOff, X,
+  UserCheck, Vote, WifiOff, X, BookOpenCheck,
 } from 'lucide-react';
 import { apiFetch, withBase } from '@/lib/basePath';
 import { buildDeepPath } from '@/lib/deepLinks';
@@ -32,7 +32,10 @@ import FloatingTimer from '@/components/FloatingTimer';
 import Tour from '@/components/Tour';
 import MapTab from '@/components/MapTab';
 import PollsTab from '@/components/PollsTab';
+import InstructorsTab from '@/components/InstructorsTab';
+import CadetsTab from '@/components/CadetsTab';
 import PushToggle, { ensureServiceWorker } from '@/components/PushToggle';
+import SeasonalFx from '@/components/SeasonalFx';
 import { ROLE_LABELS, SearchBox, SectionHead, fmtDate, fmtDuration, initials } from '@/components/ui';
 
 const NAV = [
@@ -43,17 +46,69 @@ const NAV = [
   { id: 'cheat', label: 'Шпаргалка', icon: BookMarked },
   { id: 'map', label: 'Карта', icon: MapIcon },
   { id: 'materials', label: 'Материалы', icon: FileText },
-  { id: 'requests', label: 'Заявки на курсы', icon: GraduationCap },
-  { id: 'reports', label: 'Отчёты о лекциях', icon: FileSpreadsheet },
+  { id: 'requests', label: 'Заявка на курс', icon: GraduationCap },
+  { id: 'reports', label: 'Отчёты и лекции', icon: FileSpreadsheet },
   { id: 'events', label: 'Календарь сборов', icon: CalendarDays },
   { id: 'polls', label: 'Опросы', icon: Vote },
   { id: 'ranks', label: 'Повышения и баллы', icon: Medal },
   { id: 'dossier', label: 'Досье состава', icon: UserCheck, staff: true },
+  { id: 'cadets', label: 'Курсантам', icon: GraduationCap },
+  { id: 'instructors', label: 'Инструктаж АУВД', icon: BookOpenCheck, staff: true },
   { id: 'interviews', label: 'Обзвоны', icon: Radio, staff: true },
   { id: 'atlas', label: 'Атлас AI', icon: BrainCircuit },
   { id: 'profile', label: 'Мой профиль', icon: Target },
   { id: 'admin', label: 'Администрирование', icon: Settings2, staff: true },
 ];
+
+const NAV_GROUPS = [
+  { id: 'home', label: 'Главная', icon: LayoutDashboard, tab: 'home' },
+  {
+    id: 'learning', label: 'Обучение', icon: GraduationCap, defaultTab: 'cadets',
+    items: [
+      { id: 'cadets', label: 'Курсантам' },
+      { id: 'lectures', label: 'Лекции' },
+      { id: 'exams', label: 'Экзамены' },
+      { id: 'materials', label: 'Материалы' },
+      { id: 'ranks', label: 'Повышения и баллы' },
+    ],
+  },
+  {
+    id: 'reference', label: 'Справочник', icon: Scale, defaultTab: 'kb',
+    items: [
+      { id: 'kb', label: 'База знаний' },
+      { id: 'cheat', label: 'Шпаргалка' },
+      { id: 'map', label: 'Карта' },
+    ],
+  },
+  {
+    id: 'service', label: 'Служба', icon: FileSpreadsheet, defaultTab: 'requests',
+    items: [
+      { id: 'requests', label: 'Заявка на курс' },
+      { id: 'reports', label: 'Отчёты и лекции' },
+      { id: 'events', label: 'Календарь сборов' },
+      { id: 'polls', label: 'Опросы' },
+      { id: 'dossier', label: 'Досье состава', staff: true },
+    ],
+  },
+  {
+    id: 'staffhub', label: 'Инструкторам', icon: BookOpenCheck, staff: true, defaultTab: 'instructors',
+    items: [
+      { id: 'instructors', label: 'Инструктаж АУВД' },
+      { id: 'interviews', label: 'Обзвоны' },
+    ],
+  },
+  { id: 'atlas', label: 'Атлас AI', icon: BrainCircuit, tab: 'atlas' },
+  { id: 'profile', label: 'Мой профиль', icon: Target, tab: 'profile' },
+  { id: 'admin', label: 'Администрирование', icon: Settings2, staff: true, tab: 'admin' },
+];
+
+function navGroupForTab(tabId) {
+  for (const g of NAV_GROUPS) {
+    if (g.tab === tabId) return g.id;
+    if (g.items?.some(i => i.id === tabId)) return g.id;
+  }
+  return 'home';
+}
 
 export default function AcademyApp() {
   const [data, setData] = useState(null);
@@ -545,6 +600,7 @@ export default function AcademyApp() {
   return (
     <>
       <div className="app-bg" />
+      <SeasonalFx />
 
       <div className="shell">
         <aside className={`sidebar ${menuOpen ? 'open' : ''}`}>
@@ -563,22 +619,48 @@ export default function AcademyApp() {
 
           <div className="nav-caption">УЧЕБНАЯ ПЛАТФОРМА</div>
 
-          <nav className="nav">
-            {NAV.filter(n => (!n.staff || staff) && (!n.admin || admin)).map(n => {
-              const Icon = n.icon;
+          <nav className="nav nav-grouped">
+            {NAV_GROUPS.filter(g => (!g.staff || staff) && (!g.admin || admin)).map(g => {
+              const Icon = g.icon;
+              const activeGroup = navGroupForTab(tab) === g.id;
+              const hasItems = Array.isArray(g.items) && g.items.length > 0;
+              const visibleItems = (g.items || []).filter(it => (!it.staff || staff) && (!it.admin || admin));
+              const targetTab = g.tab || g.defaultTab || visibleItems[0]?.id || 'home';
+              const groupBadge = (g.items || []).reduce((sum, it) => {
+                if (it.id === 'requests' && ticketsUnread > 0) return sum + ticketsUnread;
+                if (it.id === 'reports' && staff && lecturePending > 0) return sum + lecturePending;
+                return sum;
+              }, 0);
               return (
-                <button
-                  key={n.id}
-                  data-tour={`nav-${n.id}`}
-                  className={`nav-item ${tab === n.id ? 'is-active' : ''}`}
-                  onClick={() => go(n.id)}
-                >
-                  <Icon size={18} />
-                  {n.label}
-                  {n.id === 'requests' && ticketsUnread > 0 && <span className="nav-badge">{ticketsUnread}</span>}
-                  {n.id === 'reports' && staff && lecturePending > 0 && <span className="nav-badge">{lecturePending}</span>}
-                  {tab === n.id && <span className="nav-dot" />}
-                </button>
+                <div key={g.id} className={`nav-group ${activeGroup ? 'is-open' : ''}`}>
+                  <button
+                    data-tour={`nav-${targetTab}`}
+                    className={`nav-item nav-group-btn ${activeGroup ? 'is-active' : ''}`}
+                    onClick={() => go(targetTab)}
+                  >
+                    <Icon size={18} />
+                    <span className="nav-label">{g.label}</span>
+                    {groupBadge > 0 && <span className="nav-badge">{groupBadge}</span>}
+                    {activeGroup && <span className="nav-dot" />}
+                  </button>
+                  {hasItems && activeGroup && (
+                    <div className="nav-subitems">
+                      {visibleItems.map(it => (
+                        <button
+                          key={it.id}
+                          data-tour={`nav-${it.id}`}
+                          className={`nav-subitem ${tab === it.id ? 'is-active' : ''}`}
+                          onClick={() => go(it.id)}
+                        >
+                          <span className="nav-subdot" />
+                          <span>{it.label}</span>
+                          {it.id === 'requests' && ticketsUnread > 0 && <span className="nav-badge">{ticketsUnread}</span>}
+                          {it.id === 'reports' && staff && lecturePending > 0 && <span className="nav-badge">{lecturePending}</span>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               );
             })}
           </nav>
@@ -669,7 +751,28 @@ export default function AcademyApp() {
               </div>
             )}
 
-            {tab === 'home' && <HomeTab data={data} byType={byType} go={go} onOpenAtlasTool={openAtlasTool} />}
+            {(() => {
+              const g = NAV_GROUPS.find(x => x.id === navGroupForTab(tab));
+              const items = (g?.items || []).filter(it => (!it.staff || staff) && (!it.admin || admin));
+              if (!g || items.length < 2) return null;
+              return (
+                <div className="content-subnav">
+                  <div className="content-subnav-head">
+                    <span className="overline">{g.label}</span>
+                    <h2 style={{ margin: '4px 0 0', fontSize: 18 }}>{NAV.find(n => n.id === tab)?.label || g.label}</h2>
+                  </div>
+                  <div className="content-subnav-tabs">
+                    {items.map(it => (
+                      <button key={it.id} className={`content-subtab ${tab === it.id ? 'is-active' : ''}`} onClick={() => go(it.id)}>
+                        {it.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
+                        {tab === 'home' && <HomeTab data={data} byType={byType} go={go} onOpenAtlasTool={openAtlasTool} />}
 
             {tab === 'lectures' && (
               <>
@@ -803,6 +906,14 @@ export default function AcademyApp() {
               />
             )}
 
+            {tab === 'cadets' && (
+              <CadetsTab member={member} />
+            )}
+
+            {tab === 'instructors' && staff && (
+              <InstructorsTab member={member} postAction={postAction} data={data} />
+            )}
+
             {tab === 'interviews' && staff && (
               <InterviewsTab
                 data={data}
@@ -858,21 +969,21 @@ export default function AcademyApp() {
             {/* Мобильная нижняя навигация */}
             <nav className="mobile-nav" aria-label="Быстрая навигация">
               {[
-                ['home', 'Главная', LayoutDashboard],
-                ['lectures', 'Лекции', BookOpen],
-                ['exams', 'Экзамены', ClipboardCheck],
-                ['cheat', 'НПА', BookMarked],
-                ['atlas', 'Атлас', BrainCircuit],
-                [member ? 'profile' : 'kb', member ? 'Профиль' : 'База', member ? Target : Scale],
-              ].map(([id, label, Icon]) => (
-                <button key={id} className={`mnav-item ${tab === id ? 'is-active' : ''}`} onClick={() => go(id)}>
+                ['home', 'Главная', LayoutDashboard, 'home'],
+                ['cadets', 'Обучение', GraduationCap, 'learning'],
+                ['kb', 'Справка', Scale, 'reference'],
+                ['requests', 'Служба', FileSpreadsheet, 'service'],
+                ['atlas', 'Атлас', BrainCircuit, 'atlas'],
+                [member ? 'profile' : 'admin', member ? 'Профиль' : 'Вход', member ? Target : Settings2, member ? 'profile' : 'admin'],
+              ].filter(([id]) => id !== 'admin' || admin).map(([id, label, Icon, groupId]) => (
+                <button key={id} className={`mnav-item ${navGroupForTab(tab) === groupId ? 'is-active' : ''}`} onClick={() => go(id)}>
                   <Icon size={19} />
                   <span>{label}</span>
                 </button>
               ))}
             </nav>
 
-            <footer className="footer">
+<footer className="footer">
               <span><Shield size={13} /> АУВД · ТАГАНСКИЙ ОКРУГ</span>
               <span>{data?.settings?.footerNote || 'Учебный проект RMRP · 2026'}</span>
             </footer>
